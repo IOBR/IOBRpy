@@ -1,4 +1,4 @@
 interface:
   display_name: "IOBRpy Result"
-  short_description: "Interpret and build publication IOBRpy figures"
-  default_prompt: "Use $iobrpy-result to classify these IOBRpy outputs by provenance, interpret their method-aware evidence, and, if I explicitly request a figure, build a claim-led reviewer-ready visualization with final-size QA."
+  short_description: "Compare, interpret, and visualize IOBRpy results"
+  default_prompt: "Use $iobrpy-result to classify these outputs, compare any verified sample groups with effect sizes and FDR, and deliver at least boxplot and heatmap views for differential analysis."

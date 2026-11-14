@@ -47,6 +47,15 @@
 - Confirm quantitative panels have exact plotted source data and statistical output.
 - Confirm `n`, center, spread/interval, test, correction, and exact comparison are documented
   whenever statistical claims appear.
+- For every differential analysis, confirm both a boxplot and a heatmap exist, were rendered
+  at final size, and trace to saved plotted source-data tables.
+- Confirm the statistics table records every tested feature and contrast, effect direction,
+  confidence interval, raw P value, adjusted P value, correction family, and failure reason
+  when a test or model was not estimable.
+- Confirm paired plots and paired models use the same verified subject IDs and complete pairs;
+  confirm repeated observations were not analyzed as independent samples.
+- Confirm heatmap row scaling or clipping is labeled as visualization-only and was not
+  silently substituted for the method-native analysis scale.
 - If sources were integrated, confirm panel labels, legends, captions, and source-data
   tables retain explicit provenance.
 - Confirm every generated image exists at the reported path.

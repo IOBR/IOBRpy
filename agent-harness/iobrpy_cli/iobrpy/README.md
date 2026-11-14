@@ -54,20 +54,25 @@ IOBRpy is a command-line toolkit for bulk RNA-seq immuno-oncology analysis. This
 
 Preferred pattern:
 
+Use `iobrpy` for user-facing analysis commands. Use `iobrpy-cli` for helpers such
+as `map`, `recommend`, `doctor`, `commands`, and `agent`. The harness still accepts
+native analysis subcommands as a compatibility route, but recommendations prefer
+`suggested_cli` over the explicitly named `suggested_harness_cli` alternative.
+
 ```bash
-iobrpy-cli <native_command> [native_args...]
+iobrpy <native_command> [native_args...]
 ```
 
 Examples:
 
 ```bash
-iobrpy-cli runall --mode salmon --fastq ./fastq --outdir ./out --index /path/to/index
-iobrpy-cli tme_profile -i TPM_matrix.csv -o ./outdir --threads 1
-iobrpy-cli trust4 -o ./trust4_out -t 8 --fqdir ./fastq
+iobrpy runall --mode salmon --fastq ./fastq --outdir ./out --index /path/to/index
+iobrpy tme_profile -i TPM_matrix.csv -o ./outdir --threads 1
+iobrpy trust4 -o ./trust4_out -t 8 --fqdir ./fastq
 iobrpy-cli runall --help
 ```
 
-Per-command help is semantic-aware: for commands such as `runall` and `tme_profile`, `--help` is driven by `src/iobrpy/RAG_MCP/iobrpy_required_params.json`, so the parameter set and parameter descriptions stay close to the JSON used by the RAG MCP layer.
+Harness per-command help (`iobrpy-cli <native_command> --help`) is semantic-aware: for commands such as `runall` and `tme_profile`, it is driven by `src/iobrpy/RAG_MCP/iobrpy_required_params.json`, so the parameter set and parameter descriptions stay close to the JSON used by the RAG MCP layer.
 
 Legacy namespaces such as `analyze`, `quantify`, `workflow`, `immune`, and `hla_tcr` are still accepted as compatibility shims, but they should not be the first choice for agents.
 
@@ -120,7 +125,7 @@ The package requires:
 - click >= 8.0
 - pandas >= 1.5
 - prompt-toolkit >= 3.0
-- iobrpy >= 0.2.0
+- iobrpy >= 0.2.2
 
 ### Optional Dependencies
 
@@ -159,7 +164,7 @@ iobrpy-cli project show my_tme_analysis --root ./iobrpy_projects
 
 ```bash
 # Run complete TME profile from TPM matrix
-iobrpy-cli tme_profile \
+iobrpy tme_profile \
   -i input_data/tpm_matrix.csv \
   -o ./results \
   --threads 4
@@ -169,7 +174,7 @@ iobrpy-cli tme_profile \
 
 ```bash
 # Run complete pipeline from FASTQ to TME results (Salmon mode)
-iobrpy-cli runall \
+iobrpy runall \
   --mode salmon \
   --fastq /path/to/fastq_files \
   --outdir ./pipeline_output \
@@ -177,7 +182,7 @@ iobrpy-cli runall \
   --threads 8
 
 # Run complete pipeline from FASTQ to TME results (STAR mode)
-iobrpy-cli runall \
+iobrpy runall \
   --mode star \
   --fastq /path/to/fastq_files \
   --outdir ./pipeline_output \
@@ -185,7 +190,7 @@ iobrpy-cli runall \
   --threads 8
 
 # Run pipeline with resume support
-iobrpy-cli runall \
+iobrpy runall \
   --mode salmon \
   --fastq /path/to/fastq_files \
   --outdir ./pipeline_output \
@@ -193,7 +198,7 @@ iobrpy-cli runall \
   --resume
 
 # Dry run to preview pipeline steps
-iobrpy-cli runall \
+iobrpy runall \
   --mode salmon \
   --fastq /path/to/fastq_files \
   --outdir ./pipeline_output \
@@ -201,7 +206,7 @@ iobrpy-cli runall \
   --dry_run
 
 # Pipeline with custom scoring method forwarded to calculate_sig_score
-iobrpy-cli runall \
+iobrpy runall \
   --mode salmon \
   --fastq /path/to/fastq_files \
   --outdir ./pipeline_output \
@@ -225,7 +230,7 @@ iobrpy-cli version --external
 iobrpy-cli analyze combine ./results/deconvolution --output combined_results.csv
 
 # Pipeline with specific signature groups
-iobrpy-cli runall \
+iobrpy runall \
   --mode salmon \
   --fastq /path/to/fastq_files \
   --outdir ./pipeline_output \
@@ -235,26 +240,26 @@ iobrpy-cli runall \
 
 ```bash
 # Run complete TME profile from TPM matrix
-iobrpy-cli tme_profile \
+iobrpy tme_profile \
   -i input_data/tpm_matrix.csv \
   -o ./results \
   --threads 4
 
 # Calculate signature scores only
-iobrpy-cli calculate_sig_score \
+iobrpy calculate_sig_score \
   -i input_data/tpm_matrix.csv \
   -o signature_scores.csv \
   --signature all \
   --method integration
 
 # Run a specific deconvolution method
-iobrpy-cli cibersort \
+iobrpy cibersort \
   -i input_data/tpm_matrix.csv \
   -o deconv_results.csv \
   --threads 4
 
 # Run ligand-receptor analysis
-iobrpy-cli LR_cal \
+iobrpy LR_cal \
   -i input_data/tpm_matrix.csv \
   -o lr_scores.csv \
   --cancer_type pancan
@@ -492,7 +497,7 @@ iobrpy-cli project create cancer_study \
   --input-type tpm
 
 # 2. Run TME profile
-iobrpy-cli tme_profile \
+iobrpy tme_profile \
   -i data/cancer_tpm.csv \
   -o ./iobrpy_projects/cancer_study/output/tme_profile \
   --threads 8
@@ -507,20 +512,20 @@ iobrpy-cli export summary \
 
 ```bash
 # Calculate signatures
-iobrpy-cli calculate_sig_score \
+iobrpy calculate_sig_score \
   -i data/tpm_matrix.csv \
   -o signatures.csv \
   --signature hallmark kegg \
   --method ssgsea
 
 # Run CIBERSORT
-iobrpy-cli cibersort \
+iobrpy cibersort \
   -i data/tpm_matrix.csv \
   -o deconv/cibersort.csv \
   --threads 8
 
 # Run LR analysis
-iobrpy-cli LR_cal \
+iobrpy LR_cal \
   -i data/tpm_matrix.csv \
   -o lr_scores.csv \
   --cancer_type pancan
@@ -530,44 +535,44 @@ iobrpy-cli LR_cal \
 
 ```bash
 # Convert counts to TPM
-iobrpy-cli count2tpm \
+iobrpy count2tpm \
   -i counts_matrix.csv \
   -o tpm_matrix.csv \
   --idtype ensembl --org hsa
 
 # Annotate expression matrix
-iobrpy-cli anno_eset \
+iobrpy anno_eset \
   -i tpm_matrix.csv \
   -o annotated_matrix.csv \
   --annotation anno_grch38
 
 # Calculate signature scores standalone
-iobrpy-cli calculate_sig_score \
+iobrpy calculate_sig_score \
   -i annotated_matrix.csv \
   -o signature_scores.csv \
   --signature hallmark kegg go_bp \
   --method integration
 
 # Run TME clustering
-iobrpy-cli tme_cluster \
+iobrpy tme_cluster \
   -i deconvolution_results.csv \
   -o clustering_results.csv \
   --features 1:8 --scale
 
 # Run NMF clustering
-iobrpy-cli nmf \
+iobrpy nmf \
   -i signature_scores.csv \
   -o nmf_results \
   --kmin 2 --kmax 6 --normalize
 
 # Convert mouse to human symbols
-iobrpy-cli mouse2human_eset \
+iobrpy mouse2human_eset \
   -i mouse_matrix.csv \
   -o human_matrix.csv \
   --is-matrix
 
 # Calculate ligand-receptor scores
-iobrpy-cli LR_cal \
+iobrpy LR_cal \
   -i human_matrix.csv \
   -o lr_scores.csv \
   --cancer_type brca
@@ -577,14 +582,14 @@ iobrpy-cli LR_cal \
 
 ```bash
 # Extract HLA reads from BAM file
-iobrpy-cli extract_hla_read \
+iobrpy extract_hla_read \
   --sample NA12878 \
   --bam alignment/NA12878.bam \
   --ref hg38 \
   --outdir hla_extracted
 
 # Extract HLA reads with hg19 reference
-iobrpy-cli extract_hla_read \
+iobrpy extract_hla_read \
   --sample SAMPLE001 \
   --bam alignment/sample.bam \
   --ref hg19 \
@@ -596,14 +601,14 @@ iobrpy-cli extract_hla_read \
 
 ```bash
 # 1. Run FASTQ QC on raw data
-iobrpy-cli fastq_qc \
+iobrpy fastq_qc \
   --path1_fastq raw_fastq/ \
   --path2_fastp cleaned_fastq/ \
   --num_threads 8 \
   --batch_size 4
 
 # 2. Batch Salmon quantification
-iobrpy-cli batch_salmon \
+iobrpy batch_salmon \
   --index salmon_index/ \
   --path_fq cleaned_fastq/ \
   --path_out salmon_quant/ \
@@ -612,12 +617,12 @@ iobrpy-cli batch_salmon \
   --num_threads 8
 
 # 3. Merge Salmon results
-iobrpy-cli merge_salmon \
+iobrpy merge_salmon \
   --path_salmon salmon_quant/ \
   --project my_study
 
 # 4. Prepare final matrix
-iobrpy-cli prepare_salmon \
+iobrpy prepare_salmon \
   -i salmon_quant/my_study_TPM_matrix.csv \
   -o final_tpm.csv \
   -r symbol

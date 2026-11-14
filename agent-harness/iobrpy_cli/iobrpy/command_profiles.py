@@ -8,6 +8,21 @@ from typing import Any, Dict, List
 
 
 COMMAND_PROFILES: Dict[str, Dict[str, Any]] = {
+    "suppa": {
+        "summary": "Export human event PSI and optional isoform PSI matrices for all input samples using bundled SUPPA.",
+        "input_expectations": [
+            "Salmon root directory: read <input>/*/quant.sf and use sample subdirectory names as IDs. Also accepts transcript TPM CSV/TSV/TXT[.gz].",
+            "Bundled events use human GRCh38 / GENCODE v44; the Salmon reference must match.",
+        ],
+        "outputs": ["psiPerEvent/ holds event PSI/TPM and log; optional psiPerIsoform/ holds isoform PSI and log. All samples are retained; transcript_tpm.tsv and summary.json stay at the output root."],
+        "when_to_use": ["Calculate alternative splicing from human Salmon transcript quantification."],
+        "use_another_command_when": ["Use tme_profile for gene-level TPM immune profiling."],
+        "project_context_notes": [
+            "Without gtf, skip psiPerIsoform and export event PSI only.",
+            "Keep all input samples. Users select phenotype data and perform differential analyses downstream.",
+            "An existing output directory is accepted; reruns overwrite generated result files and logs while preserving unrelated files.",
+        ],
+    },
     "prepare_salmon": {
         "summary": "Turn a merged Salmon expression table into the cleaned TPM matrix used by downstream IOBRpy analyses.",
         "detailed_description": "Use this after Salmon quantification has already been merged. It rewrites the merged Salmon matrix into a TPM-style expression matrix and can keep ENST, ENSG, or gene-symbol identifiers.",

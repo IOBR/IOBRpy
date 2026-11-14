@@ -1,0 +1,4 @@
+exclude ARCHITECTURE.md
+exclude IOBRpy.md
+exclude AGENTS.md
+exclude agent-manifest.json

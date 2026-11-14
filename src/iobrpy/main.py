@@ -32,8 +32,9 @@ from iobrpy.SpecHLA.SpecHLA import main as spechla_main
 from iobrpy.SpecHLA.extract_hla_read import main as extract_hla_read_main
 from iobrpy.workflow.hla_typing import main as hla_typing_main
 from iobrpy.bayesprism.bayesprism import main as bayesprism_main
+from iobrpy.workflow import suppa as suppa_mod
 
-VERSION = "0.2.0"
+VERSION = "0.2.2"
 
 def main():
     parser = argparse.ArgumentParser(
@@ -396,6 +397,9 @@ def main():
                        help='Output directory (01-signatures, 02-tme, 03-LR_cal).')
     p_tme.add_argument('--threads', type=int, default=1,
                        help='Threads for ssGSEA and CIBERSORT (default: 1).')
+
+    p_suppa = subparsers.add_parser('suppa', help='Human SUPPA event PSI and optional isoform PSI matrices')
+    suppa_mod.add_arguments(p_suppa)
 
     p_runall = subparsers.add_parser('runall', help='Run the end-to-end pipeline (salmon/star)')
     p_runall.add_argument('--mode', choices=['salmon','star'], required=True)
@@ -834,6 +838,13 @@ def main():
         print(" Email: interlaken@smu.edu.cn ")
         print_colorful_message("#########################################################", "blue")
         print("   ")
+    elif args.command == 'suppa':
+        if unknown:
+            parser.error('unrecognized arguments: ' + ' '.join(unknown))
+        try:
+            suppa_mod.run(args)
+        except (ValueError, OSError, RuntimeError) as exc:
+            parser.exit(1, f'SUPPA error: {exc}\n')
     elif args.command == 'runall':
         sub_argv = ['--mode', args.mode, '--outdir', args.outdir, '--fastq', args.fastq]
         if args.resume: 

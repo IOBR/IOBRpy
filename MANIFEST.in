@@ -1,10 +1,13 @@
 include README.md
 include LICENSE
 include IOBRpy.png
-include agent-manifest.json
 include setup.py
 
-recursive-include src/iobrpy/resources *.pkl *.txt
+exclude agent-harness/ARCHITECTURE.md
+exclude agent-harness/IOBRpy.md
+
+recursive-include src/iobrpy/resources *.pkl *.txt *.ioe
+recursive-include src/iobrpy/SUPPA *.py LICENSE.txt README.md
 recursive-include src/iobrpy/RAG_MCP *.json
 recursive-include src/iobrpy/utils *.py
 recursive-include agent-harness/iobrpy_cli *.py README.md
@@ -22,6 +25,9 @@ prune agent-harness/iobrpy_cli/iobrpy/tests
 prune src/iobrpy.egg-info
 prune iobrpy.egg-info
 prune .eggs
+
+exclude AGENTS.md
+exclude agent-manifest.json
 
 global-exclude *.py[cod] .DS_Store
 recursive-exclude * __pycache__

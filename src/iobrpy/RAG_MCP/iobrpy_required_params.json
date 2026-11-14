@@ -2051,5 +2051,21 @@
       "cell_type_labels": "--cell_type_labels",
       "key": "--key"
     }
+  },
+  "suppa": {
+    "required": ["input", "output"],
+    "confirm": [],
+    "optional": ["gtf", "ioe"],
+    "function_summary": {
+      "en": "Export human SUPPA event PSI and optional GTF-based isoform PSI matrices for all input samples.",
+      "zh": "为所有输入样本导出人类事件 PSI 和可选的 GTF 异构体 PSI 矩阵。"
+    },
+    "notes": {
+      "en": "Default IOE is human GENCODE v44 / GRCh38; Salmon reference must match. Input is a Salmon root directory (<input>/*/quant.sf) or transcript TPM CSV/TSV/TXT[.gz], never gene TPM or log expression. Comma/tab delimiters are detected automatically. Export all input samples without phenotype filtering. Without gtf, isoform PSI is skipped. Outputs are organized under psiPerEvent/ and optional psiPerIsoform/. Phenotype selection and differential analysis are left to downstream user workflows. Existing output directories are accepted; reruns overwrite generated result files and logs without removing unrelated files.",
+      "zh": "默认使用人类 GRCh38 / GENCODE v44 IOE，Salmon 参考必须匹配。输入为 Salmon 根目录或转录本 TPM 表格，支持 CSV/TSV/TXT 及 gz，自动识别逗号或制表符。保留所有输入样本，不按表型筛选。未提供 gtf 时跳过异构体 PSI。结果分别位于 psiPerEvent/ 和可选的 psiPerIsoform/；表型选择和差异分析由用户在下游完成。允许已有输出目录，重跑覆盖本次生成的结果和日志，保留其他文件。"
+    },
+    "optional_defaults": {"gtf": null, "ioe": null},
+    "param_types": {"input": "path", "output": "path", "gtf": "path", "ioe": "path"},
+    "cli_flags": {"input": "--input", "output": "--output", "gtf": "--gtf", "ioe": "--ioe"}
   }
 }

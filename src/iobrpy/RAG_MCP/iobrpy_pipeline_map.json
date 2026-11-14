@@ -204,6 +204,22 @@
         "*cohort*genotype*.csv"
       ],
       "implies": ["spechla"]
+    },
+    {
+      "id": "suppa_event_psi",
+      "label": "SUPPA event PSI",
+      "technical_label": "suppa / psiPerEvent",
+      "group": "splicing",
+      "detect_any": ["events.psi", "events.psi.gz"],
+      "implies": []
+    },
+    {
+      "id": "suppa_isoform_psi",
+      "label": "SUPPA isoform PSI (optional, requires --gtf)",
+      "technical_label": "suppa / psiPerIsoform",
+      "group": "splicing",
+      "detect_any": ["isoforms.psi", "isoforms_isoform.psi", "isoforms.psi.gz", "isoforms_isoform.psi.gz"],
+      "implies": []
     }
   ]
 }

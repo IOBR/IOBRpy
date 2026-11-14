@@ -45,6 +45,10 @@ _ADAPTIVE_STAGE_SCAN_TOKENS = (
     "airr",
     "profile",
     "cluster",
+    "suppa",
+    "psi",
+    "psiperevent",
+    "psiperisoform",
 )
 
 _BULK_STAGE_DIR_RULES = {

@@ -43,6 +43,22 @@ Choose a visual grammar from the question:
 Several grammars may be valid for the same table. Select the one that makes the intended
 comparison easiest to perceive and hardest to misread.
 
+## Differential-Analysis Minimum
+
+For every differential analysis, create both of these views in addition to any other
+claim-specific panel:
+
+1. A boxplot view with raw observations, stable group colors, group `n`, the exact contrast,
+   and paired connections when the design is paired. Link displayed features to the complete
+   effect-size and FDR table.
+2. A heatmap view using a reproducible feature-selection rule and verified group/covariate
+   annotations. Treat row z-scoring and color clipping as disclosed visualization-only
+   transforms unless separately justified for the statistical model.
+
+Read `comparison-analysis.md` for independent, paired, multigroup, repeated, continuous,
+covariate-adjusted, and survival comparison designs. Read
+`iobrskill-statistics-visualization.md` for the directly imported IOBRskill Phase 4/5 recipe.
+
 ## Compose A Visual Argument
 
 Assign each panel one evidence role:
@@ -185,10 +201,13 @@ IOBRPY_COLORS <- c(
 
 - Show individual samples where feasible.
 - Respect pairing and repeated measures.
-- Report group `n`, effect size, interval, test, and multiple-testing correction.
+- Report group `n`, contrast direction, effect size, interval, test, and multiple-testing
+  correction family.
 - Use permutation or rank-based approaches when assumptions are weak and sample size allows.
 - Treat exploratory screens as exploratory.
 - Do not run group tests without supplied or verifiable metadata.
+- Do not test visualization-only z scores by default; keep the method-native analysis scale
+  separate from heatmap row scaling.
 
 ## Publication Output
 

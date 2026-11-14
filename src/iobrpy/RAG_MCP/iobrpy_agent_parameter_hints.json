@@ -3,7 +3,7 @@
   "source": "Agent-facing placeholder and prompt hints layered on top of iobrpy_required_params.json. Do not use this file as the CLI parameter source of truth.",
   "commands": {
     "runall": {
-      "command_template": "iobrpy-cli runall --fastq <path_fastq_dir> --outdir <path_output_dir> --mode <salmon|star> --index <path_salmon_index|path_star_index> --threads <threads> --batch_size <batch_size> --project <project_name>",
+      "command_template": "iobrpy runall --fastq <path_fastq_dir> --outdir <path_output_dir> --mode <salmon|star> --index <path_salmon_index|path_star_index> --threads <threads> --batch_size <batch_size> --project <project_name>",
       "priority_parameters": [
         "fastq",
         "outdir",
@@ -66,7 +66,7 @@
       }
     },
     "tme_profile": {
-      "command_template": "iobrpy-cli tme_profile --input <path_tpm_matrix> --output <path_tme_profile_outdir> --threads <threads>",
+      "command_template": "iobrpy tme_profile --input <path_tpm_matrix> --output <path_tme_profile_outdir> --threads <threads>",
       "priority_parameters": [
         "input",
         "output",
@@ -91,7 +91,7 @@
       }
     },
     "bayesprism": {
-      "command_template": "iobrpy-cli bayesprism --input <path_tpm_matrix> --output <path_bayesprism_outdir> --threads <threads>",
+      "command_template": "iobrpy bayesprism --input <path_tpm_matrix> --output <path_bayesprism_outdir> --threads <threads>",
       "priority_parameters": [
         "input",
         "output",
@@ -153,7 +153,7 @@
       ]
     },
     "batch_salmon": {
-      "command_template": "iobrpy-cli batch_salmon --index <path_salmon_index> --path_fq <path_fastq_dir> --path_out <path_salmon_outdir> --batch_size <batch_size> --num_threads <num_threads>",
+      "command_template": "iobrpy batch_salmon --index <path_salmon_index> --path_fq <path_fastq_dir> --path_out <path_salmon_outdir> --batch_size <batch_size> --num_threads <num_threads>",
       "priority_parameters": [
         "index",
         "path_fq",
@@ -202,7 +202,7 @@
       }
     },
     "batch_star_count": {
-      "command_template": "iobrpy-cli batch_star_count --index <path_star_index> --path_fq <path_fastq_dir> --path_out <path_star_outdir> --batch_size <batch_size> --num_threads <num_threads>",
+      "command_template": "iobrpy batch_star_count --index <path_star_index> --path_fq <path_fastq_dir> --path_out <path_star_outdir> --batch_size <batch_size> --num_threads <num_threads>",
       "priority_parameters": [
         "index",
         "path_fq",
@@ -245,7 +245,7 @@
       }
     },
     "merge_salmon": {
-      "command_template": "iobrpy-cli merge_salmon --path_salmon <path_salmon_outdir> --project <project_name> --num_processes <num_processes>",
+      "command_template": "iobrpy merge_salmon --path_salmon <path_salmon_outdir> --project <project_name> --num_processes <num_processes>",
       "priority_parameters": [
         "path_salmon",
         "project",
@@ -270,7 +270,7 @@
       }
     },
     "merge_star_count": {
-      "command_template": "iobrpy-cli merge_star_count --path <path_star_outdir> --project <project_name>",
+      "command_template": "iobrpy merge_star_count --path <path_star_outdir> --project <project_name>",
       "priority_parameters": [
         "path",
         "project"
@@ -289,7 +289,7 @@
       }
     },
     "count2tpm": {
-      "command_template": "iobrpy-cli count2tpm --input <path_count_matrix> --output <path_tpm_matrix> --idtype <ensembl|entrez|symbol|mgi> --org <hsa|mmus>",
+      "command_template": "iobrpy count2tpm --input <path_count_matrix> --output <path_tpm_matrix> --idtype <ensembl|entrez|symbol|mgi> --org <hsa|mmus>",
       "priority_parameters": [
         "input",
         "output",
@@ -332,7 +332,7 @@
       }
     },
     "calculate_sig_score": {
-      "command_template": "iobrpy-cli calculate_sig_score --input <path_tpm_matrix> --output <path_signature_scores> --signature <signature_group> --parallel_size <parallel_size>",
+      "command_template": "iobrpy calculate_sig_score --input <path_tpm_matrix> --output <path_signature_scores> --signature <signature_group> --parallel_size <parallel_size>",
       "priority_parameters": [
         "input",
         "output",
@@ -369,7 +369,7 @@
       }
     },
     "LR_cal": {
-      "command_template": "iobrpy-cli LR_cal --input <path_tpm_matrix> --output <path_lr_scores> --data_type <tpm|count> --id_type <ensembl|entrez|symbol|mgi> --cancer_type <cancer_type>",
+      "command_template": "iobrpy LR_cal --input <path_tpm_matrix> --output <path_lr_scores> --data_type <tpm|count> --id_type <ensembl|entrez|symbol|mgi> --cancer_type <cancer_type>",
       "priority_parameters": [
         "input",
         "output",
@@ -406,7 +406,7 @@
       }
     },
     "tme_cluster": {
-      "command_template": "iobrpy-cli tme_cluster --input <path_tme_matrix> --output <path_tme_cluster_outdir> --features <feature_columns>",
+      "command_template": "iobrpy tme_cluster --input <path_tme_matrix> --output <path_tme_cluster_outdir> --features <feature_columns>",
       "priority_parameters": [
         "input",
         "output",
@@ -449,7 +449,7 @@
       }
     },
     "hla_typing": {
-      "command_template": "iobrpy-cli hla_typing -b <path_bam_dir> -r <hg19|hg38> -o <path_hla_outdir> -j <threads>",
+      "command_template": "iobrpy hla_typing -b <path_bam_dir> -r <hg19|hg38> -o <path_hla_outdir> -j <threads>",
       "priority_parameters": [
         "bam_dir",
         "ref",
@@ -486,7 +486,7 @@
       }
     },
     "trust4": {
-      "command_template": "iobrpy-cli trust4 --fqdir <path_fastq_dir> -o <path_trust4_outdir> -t <threads>",
+      "command_template": "iobrpy trust4 --fqdir <path_fastq_dir> -o <path_trust4_outdir> -t <threads>",
       "priority_parameters": [
         "fqdir",
         "bam",
@@ -549,7 +549,7 @@
       ]
     },
     "cibersort": {
-      "command_template": "iobrpy-cli cibersort --input <path_tpm_matrix> --output <path_cibersort_results> --threads <threads>",
+      "command_template": "iobrpy cibersort --input <path_tpm_matrix> --output <path_cibersort_results> --threads <threads>",
       "priority_parameters": [
         "input",
         "output",
@@ -576,7 +576,7 @@
       }
     },
     "epic": {
-      "command_template": "iobrpy-cli epic --input <path_tpm_matrix> --output <path_epic_results> --reference <TRef|BRef|both>",
+      "command_template": "iobrpy epic --input <path_tpm_matrix> --output <path_epic_results> --reference <TRef|BRef|both>",
       "priority_parameters": [
         "input",
         "output",
@@ -601,7 +601,7 @@
       }
     },
     "quantiseq": {
-      "command_template": "iobrpy-cli quantiseq --input <path_tpm_matrix> --output <path_quantiseq_results>",
+      "command_template": "iobrpy quantiseq --input <path_tpm_matrix> --output <path_quantiseq_results>",
       "priority_parameters": [
         "input",
         "output",
@@ -624,7 +624,7 @@
       }
     },
     "mcpcounter": {
-      "command_template": "iobrpy-cli mcpcounter --input <path_tpm_matrix> --features <HUGO_symbols|ENTREZ_ID|ENSEMBL_ID|affy133P2_probesets> --output <path_mcpcounter_results>",
+      "command_template": "iobrpy mcpcounter --input <path_tpm_matrix> --features <HUGO_symbols|ENTREZ_ID|ENSEMBL_ID|affy133P2_probesets> --output <path_mcpcounter_results>",
       "priority_parameters": [
         "input",
         "features",
@@ -649,7 +649,7 @@
       }
     },
     "estimate": {
-      "command_template": "iobrpy-cli estimate --input <path_tpm_matrix> --output <path_estimate_results> --platform <affymetrix|agilent|illumina>",
+      "command_template": "iobrpy estimate --input <path_tpm_matrix> --output <path_estimate_results> --platform <affymetrix|agilent|illumina>",
       "priority_parameters": [
         "input",
         "output",
@@ -674,7 +674,7 @@
       }
     },
     "IPS": {
-      "command_template": "iobrpy-cli IPS --input <path_tpm_matrix> --output <path_ips_results>",
+      "command_template": "iobrpy IPS --input <path_tpm_matrix> --output <path_ips_results>",
       "priority_parameters": [
         "input",
         "output"

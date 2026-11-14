@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "iobrpy"
-version = "0.2.0"
+version = "0.2.2"
 description = "Immuno-Oncology Biological Research tools in Python"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -61,6 +61,8 @@ packages = [
   "iobrpy.RAG_MCP",
   "iobrpy.resources",
   "iobrpy.SpecHLA",
+  "iobrpy.SUPPA",
+  "iobrpy.SUPPA.lib",
   "iobrpy.utils",
   "iobrpy.workflow",
   "iobrpy_result",
@@ -72,6 +74,7 @@ packages = [
 [tool.setuptools.package-data]
 "iobrpy.RAG_MCP" = ["*.json"]
 "iobrpy.resources" = ["*"]
+"iobrpy.SUPPA" = ["LICENSE.txt", "README.md"]
 "iobrpy_cli.iobrpy" = [
   "README.md",
   "agent_assets/*",
@@ -98,3 +101,4 @@ packages = [
   "BP_data/*",
   "txt/*"
 ]
+

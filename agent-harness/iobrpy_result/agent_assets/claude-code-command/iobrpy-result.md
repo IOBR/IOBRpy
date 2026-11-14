@@ -1,5 +1,5 @@
 ---
-description: Visualize and interpret IOBRpy result directories and tables.
+description: Compare, statistically analyze, visualize, and interpret IOBRpy result directories and tables.
 argument-hint: [result path, files, and question]
 ---
 
@@ -35,8 +35,9 @@ question, update, figure label, caption, interpretation, and final response. Whe
 `map_path`, pass the same value as its `language` argument.
 
 Ask about Python or R only when `$ARGUMENTS` explicitly requests creation or modification
-of a plot, chart, figure, or other visualization. If visualization is explicitly requested
-and no backend is selected, ask one concise backend question in the request-scoped language:
+of a plot, chart, figure, or other visualization, or requests differential analysis or
+statistical group testing, whose minimum delivery includes a boxplot and heatmap. If such a
+request has no selected backend, ask one concise backend question in the request-scoped language:
 use English for `en` and Simplified Chinese for `zh`. An English example is
 `Would you prefer Python or R?`; it is not fixed wording. Emit only one language-matched
 question and stop before inspecting data or planning the figure. Do not emit a translation
@@ -50,8 +51,9 @@ explanation.
 For any `$ARGUMENTS` classified as `zh`, ask naturally in Simplified Chinese. Do not emit
 the English question or a bilingual pair.
 
-For interpretation, explanation, audit, summary, comparison, provenance classification, or
-result inspection without explicit visualization intent, do not ask about Python or R.
+For interpretation, explanation, audit, summary, descriptive comparison, provenance
+classification, or result inspection without visualization or differential-testing intent,
+do not ask about Python or R.
 Inspect the evidence and answer directly. If intent is ambiguous, default to
 interpretation-only behavior.
 
@@ -59,6 +61,13 @@ Keep the original result files unchanged. Design the analysis around the actual 
 and data instead of applying a fixed plot template. Produce editable SVG figures, PNG
 previews, source-data tables, reproducible task-specific plotting code, and method-aware
 interpretation when the request calls for artifacts.
+
+For comparative or differential analysis, support arbitrary verified groups and conditions,
+including independent, paired, multigroup, repeated-measures, continuous, covariate-adjusted,
+and survival designs. Do not hard-code tumor, adjacent, or normal labels. Save the comparison
+contract, sample-group mapping, complete effect/CI/P/FDR table, and exceptions table. Every
+differential-analysis delivery must include both boxplot and heatmap exports with exact
+plotted source data; keep visualization-only row z-scores separate from the analysis scale.
 
 Before interpreting a result, open the actual file and inspect its headers, shape,
 orientation, identifiers, representative numeric values, ranges, missingness, and available

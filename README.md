@@ -6,7 +6,7 @@
 
 # IOBRpy
 
-**IOBRpy** is a **command-line toolkit** for bulk RNA-seq tumor microenvironment (TME) analysis. It wires together FASTQ QC, quantification (Salmon or STAR), matrix assembly, signature scoring, immune deconvolution, clustering, and ligand–receptor scoring.
+**IOBRpy** is a **command-line toolkit** for bulk RNA-seq analysis, including tumor microenvironment (TME) profiling. It combines FASTQ QC, quantification (Salmon or STAR), matrix assembly, signature scoring, immune deconvolution, clustering, and ligand-receptor scoring. It also supports HLA typing, TCR/BCR repertoire analysis, and alternative splicing analysis.
 
 ![IOBRpy logo](./IOBRpy.png)
 
@@ -199,8 +199,17 @@ Examples:
 **Ligand–receptor**
 - `LR_cal` — Ligand–receptor interaction scoring using cancer‑type specific networks.
 
+**HLA typing**
+- `hla_typing` - Batch HLA typing from a BAM directory: extract HLA reads, run SpecHLA per sample, and merge HLA genotype results.
+- `extract_hla_read` - Extract HLA-related reads from BAM/CRAM into FASTQ files for downstream typing.
+- `spechla` - High-resolution HLA typing from paired HLA FASTQ reads using SpecHLA.
+
 **TCR/BCR repertoire**
 - `trust4` — TRUST4-based TCR/BCR repertoire reconstruction. In `runall`, Salmon mode uses the cleaned FASTQs from `01-qc/`, while STAR mode uses the BAM files from `02-star/`; results are written to `07-TCRBCR/`.
+
+**Alternative splicing**
+- `suppa` - Export human event PSI matrices from Salmon outputs, with optional isoform PSI when a matching GTF is supplied.
+
 ---
 
 ## Input Requirements

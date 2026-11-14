@@ -191,7 +191,8 @@ def _absolute_display_path(base_path: Path, display_path: str) -> str:
     if normalized in {"", "."}:
         absolute = base_path.resolve()
         return f"{absolute.as_posix()}/"
-    absolute = (base_path / normalized).resolve()
+    root = base_path.parent if base_path.is_file() else base_path
+    absolute = (root / normalized).resolve()
     suffix = "/" if display_path.endswith("/") else ""
     return f"{absolute.as_posix()}{suffix}"
 
@@ -949,6 +950,7 @@ def _stage_evidence_for_checklist_item(
     display_hints: Dict[str, List[str]],
     *,
     strict_iobrpy_investigation_item_ids: Set[str],
+    verified_content_paths: Iterable[str] = (),
 ) -> Tuple[List[str], List[str]]:
     evidence: List[str] = []
     for stage_id in item.get("matched_stage_ids", []):
@@ -982,7 +984,8 @@ def _stage_evidence_for_checklist_item(
             continue
         if not _helper_or_nonresult_file(path):
             filtered.append(path)
-    filtered = _filter_item_specific_evidence(item.get("id", ""), filtered)
+    verified = set(verified_content_paths)
+    filtered = list(dict.fromkeys(_filter_item_specific_evidence(item.get("id", ""), filtered) + [path for path in filtered if path in verified]))
     raw_evidence_paths = _dedupe_matches(filtered, limit=12)
     display_paths = _checklist_evidence_display_paths(item.get("id", ""), raw_evidence_paths, display_hints)
     return raw_evidence_paths, display_paths
@@ -1022,6 +1025,29 @@ def _checklist_missing_items(
         return []
     key = "pending_stage_labels_zh" if language == "zh" else "pending_stage_labels"
     return list(item.get(key, []))
+
+
+def _partial_missing_items(item: Dict[str, Any], missing: List[str], language: str) -> Tuple[List[str], bool]:
+    cleaned = [str(value).strip() for value in missing if str(value).strip().lower() not in {"", "-", "none", "n/a", "null"}]
+    if item.get("status") != "partial" or cleaned:
+        return cleaned, False
+
+    from .pipeline_map_definitions import _STAGE_USER_COPY, _WORKFLOW_CHECKLIST_GROUPS
+
+    matched = set(item.get("matched_stage_ids", []))
+    # TPM preparation routes are alternatives, not a list of required steps.
+    alternatives = item.get("id") == "tpm_matrix_ready"
+    pending = [] if alternatives else [stage for stage in item.get("pending_stage_ids", []) if stage not in matched]
+    if not pending and matched and not alternatives:
+        group = next((group for group in _WORKFLOW_CHECKLIST_GROUPS if group["id"] == item.get("id")), {})
+        pending = [stage for stage in group.get("stage_ids", []) if stage not in matched]
+    label_key = "label_zh" if language == "zh" else "label"
+    labels = [_STAGE_USER_COPY.get(stage, {}).get(label_key, stage.replace("_", " ")) for stage in pending]
+    if labels:
+        return labels, False
+    if language == "zh":
+        return ["待核实：根据结果内容确认已完成项及剩余缺项。"], True
+    return ["Needs verification: inspect result content to identify completed outputs and remaining gaps."], True
 
 
 def _checklist_wrapper_hint(
@@ -1251,10 +1277,17 @@ def _enrich_workflow_checklist_payload(
             deconvolution_methods,
             display_hints,
             strict_iobrpy_investigation_item_ids=strict_iobrpy_investigation_item_ids,
+            verified_content_paths=[
+                path for detection in function_detections.values()
+                if set(detection.get("stage_ids", [])).intersection(item.get("matched_stage_ids", []))
+                for path in detection.get("matched_by_content", [])
+            ],
         )
         evidence_display_paths = [_absolute_display_path(base_path, item) for item in evidence_paths]
-        missing_en = _checklist_missing_items(updated, deconvolution_methods, language="en")
-        missing_zh = _checklist_missing_items(updated, deconvolution_methods, language="zh")
+        missing_en, unresolved_en = _partial_missing_items(updated, _checklist_missing_items(updated, deconvolution_methods, language="en"), "en")
+        missing_zh, unresolved_zh = _partial_missing_items(updated, _checklist_missing_items(updated, deconvolution_methods, language="zh"), "zh")
+        updated["requires_llm_review"] = status == "partial"
+        updated["missing_items_need_confirmation"] = unresolved_en or unresolved_zh
         wrapper_hint_en, wrapper_hint_zh = _checklist_wrapper_hint(updated.get("id", ""), function_detections)
 
         source_id = "pending"
@@ -1331,6 +1364,18 @@ def _enrich_workflow_checklist_payload(
 
     payload = dict(payload)
     payload["workflow_checklist"] = updated_items
+    payload["checklist_review_items"] = [
+        {
+            "id": item["id"],
+            "evidence_display_paths": item.get("evidence_display_paths", []),
+            "matched_stage_ids": item.get("matched_stage_ids", []),
+            "missing_items": item.get("missing_items", []),
+            "missing_items_zh": item.get("missing_items_zh", []),
+            "missing_items_need_confirmation": item.get("missing_items_need_confirmation", False),
+            "instruction": "Verify completed outputs and remaining gaps from the evidence. Correct the status if warranted; state any unresolved gap explicitly instead of leaving it blank.",
+        }
+        for item in updated_items if item.get("requires_llm_review")
+    ]
     payload["workflow_checklist_title"] = "Workflow Checklist"
     payload["workflow_checklist_title_zh"] = "工作流检查清单"
     payload["workflow_checklist_lines"] = _render_checklist_lines(updated_items, language="en")
@@ -1483,6 +1528,7 @@ def _scan_limit_messages_impl(path: Path, scan: Dict[str, Any]) -> Dict[str, Any
 
 
 def _agent_rendering_hints_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+    partial_rows = any(item.get("status") == "partial" for item in payload.get("workflow_checklist", []))
     auto_retry_performed = bool(payload.get("auto_scan_retry_performed"))
     scan_retry_command = payload.get("scan_retry_command")
     manual_scan_retry_not_recommended = bool(payload.get("manual_scan_retry_not_recommended"))
@@ -1566,7 +1612,7 @@ def _agent_rendering_hints_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         "use_compact_default_user_facing_checklist_when_present": True,
         "prefer_prebuilt_checklist_table": True,
         "checklist_table_is_authoritative": True,
-        "reuse_prebuilt_checklist_table_verbatim": True,
+        "reuse_prebuilt_checklist_table_verbatim": not partial_rows,
         "do_not_replace_prebuilt_table_with_custom_summary_table": True,
         "keep_prebuilt_table_layout_even_for_tall_rows": True,
         "do_not_convert_prebuilt_table_to_field_list": True,
@@ -1588,7 +1634,9 @@ def _agent_rendering_hints_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         "use_detected_and_missing_column_value_fields_when_rebuilding_table": True,
         "if_html_line_breaks_are_stripped_keep_visible_cell_separator": True,
         "do_not_rebuild_checklist_from_deconvolution_methods": True,
-        "workflow_checklist_missing_items_are_authoritative": True,
+        "workflow_checklist_missing_items_are_authoritative": not partial_rows,
+        "review_partial_rows_before_presenting": True,
+        "partial_rows_must_list_missing_or_unconfirmed_items": True,
         "do_not_use_default_bundle_missing_labels_for_checklist_missing_column": True,
         "immune_deconvolution_missing_column_source": "workflow_checklist[].missing_items_zh",
         "deconvolution_methods_missing_labels_include_bayesprism": True,
@@ -1692,6 +1740,13 @@ def format_pipeline_map_report(payload: Dict[str, Any]) -> str:
         lines.append("Other analysis hints:")
         for hint in external_analysis_hints:
             lines.append(f"- {hint.get('label')}: {hint.get('description')}")
+
+    candidates = payload.get("unresolved_result_candidates", [])
+    if candidates:
+        lines.append("Result content requiring confirmation:")
+        for candidate in candidates:
+            paths = candidate.get("evidence_display_paths", candidate.get("evidence", []))
+            lines.append(f"- {candidate.get('kind')}: {', '.join(paths)}. {candidate.get('note', '')}")
 
     investigation = payload.get("existing_result_investigation", {})
     if investigation.get("enabled") and not payload.get("existing_result_investigation_applied"):

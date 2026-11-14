@@ -46,6 +46,8 @@ def _classify_scenario(
         return "raw_fastq_only"
     if has_immune or current_stage in immune:
         return "immune_only"
+    if completed.intersection({"suppa_event_psi", "suppa_isoform_psi"}):
+        return "splicing_only"
     return "unknown"
 
 
@@ -103,7 +105,7 @@ def _choice_details(
         elif choice == "rerun_full_pipeline":
             item["when_to_choose"] = "Choose this when you want a clean end-to-end rerun, ideally in a new output directory."
             item["suggested_commands"] = [
-                "iobrpy-cli runall --fastq <path_fastq_dir> --outdir <path_output_dir> --mode <salmon|star> --index <path_salmon_index|path_star_index> --threads <threads> --batch_size <batch_size> --project <project_name>"
+                "iobrpy runall --fastq <path_fastq_dir> --outdir <path_output_dir> --mode <salmon|star> --index <path_salmon_index|path_star_index> --threads <threads> --batch_size <batch_size> --project <project_name>"
             ]
         elif choice == "start_pipeline":
             item["when_to_choose"] = "Choose this when no reusable intermediate outputs were detected."
@@ -229,6 +231,15 @@ def _scenario_payload(
             "Which quantification mode, output directory, and index path should be used",
         ]
         recommended_choice = "start_pipeline"
+    elif scenario_id == "splicing_only":
+        summary = "SUPPA PSI output was detected. Event PSI and optional isoform PSI are reported separately; PSI is not a gene-level TPM matrix."
+        communication_goals = [
+            "Report the confirmed event and optional isoform PSI matrices separately",
+            "Explain that missing isoform PSI is expected when --gtf was not supplied",
+            "Keep phenotype selection and differential analysis outside the SUPPA workflow",
+        ]
+        required_user_decisions = []
+        recommended_choice = "inspect_commands"
     elif scenario_id == "immune_only":
         summary = "Immune-focused outputs were detected without enough evidence for the full TME roadmap."
         communication_goals = [

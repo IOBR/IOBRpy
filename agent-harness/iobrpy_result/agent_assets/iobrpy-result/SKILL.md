@@ -1,6 +1,6 @@
 ---
 name: iobrpy-result
-description: Adaptively visualize, audit, and interpret outputs from every registered IOBRpy result-producing command except the non-result ai orchestrator. Builds claim-led, reviewer-ready scientific figures from content-verified IOBRpy evidence while preserving method semantics, provenance, uncertainty, source data, and editable exports. Covers FASTQ QC, Salmon/STAR quantification, matrix annotation and transformation, signature scoring, TME methods, ligand-receptor scores, clustering, TRUST4, HLA processing and typing, runall, and tme_profile. Use when the user asks an agent to explore, plot, compare, summarize, explain, biologically interpret, or prepare publication-ready figures from IOBRpy result directories or tables.
+description: Compare, statistically analyze, visualize, audit, and interpret outputs from every registered IOBRpy result-producing command except ai. Supports arbitrary verified independent, multigroup, paired, repeated-measures, continuous, adjusted, and survival contrasts; differential analysis always includes boxplots and heatmaps. Builds claim-led, reviewer-ready figures while preserving method semantics, provenance, uncertainty, source data, and editable exports. Covers FASTQ QC, Salmon/STAR, matrix processing, signatures, TME methods, ligand-receptor scores, clustering, TRUST4, HLA, runall, and tme_profile. Use when the user asks to explore, plot, compare groups or conditions, run differential analysis, summarize, explain, biologically interpret, or prepare publication figures from IOBRpy result directories or tables.
 ---
 
 # IOBRpy Result
@@ -63,10 +63,14 @@ visualization.
 Visualization intent is explicit when the user asks to plot, draw, visualize, make a
 figure, create a chart, revise an existing figure, or prepare publication graphics.
 
+A request for differential analysis or statistical group testing also requires figure
+creation because its minimum delivery is a boxplot plus a heatmap. Treat that request as
+explicit visualization intent and apply the backend gate before inspecting result files.
+
 The following requests are interpretation-only unless they also contain explicit
 visualization intent:
 
-- interpret, explain, audit, review, summarize, compare, or inspect results;
+- interpret, explain, audit, review, summarize, compare descriptively, or inspect results;
 - identify IOBRpy files or classify mixed-directory provenance;
 - report completed functions, quality issues, biological meaning, or limitations;
 - inspect a table, directory, existing image, or report without asking to modify it.
@@ -191,7 +195,16 @@ annotation density, and panel balance are judged at the delivered dimensions.
      the evidence, not the most familiar chart. Read
      [references/design-examples.md](references/design-examples.md) when the first design
      still looks generic or when several result families could be integrated.
-4. For visualization requests, implement a bespoke figure.
+   - Comparative or differential analysis: read
+     [references/comparison-analysis.md](references/comparison-analysis.md), define the
+     sample-group mapping and comparison contract, and support the actual verified design
+     rather than hard-coding tumor, adjacent, or normal labels. Also read the directly
+     imported upstream Phase 4/5 recipe in
+     [references/iobrskill-statistics-visualization.md](references/iobrskill-statistics-visualization.md).
+     Apply this skill's provenance, method-scale, backend, and QA rules whenever an upstream
+     blanket rule or R-only call does not match the current IOBRpy evidence. A differential
+     analysis must produce a complete statistics table plus both boxplot and heatmap views.
+4. For visualization and differential-analysis requests, implement a bespoke figure set.
    - Use [references/visualization.md](references/visualization.md) as a visual grammar,
      not a template catalog.
    - Adapt layout, ordering, transformations, annotations, and panel balance to the result.
@@ -205,6 +218,8 @@ annotation density, and panel balance are judged at the delivered dimensions.
      hierarchy, clipping, overlap, legibility, color scales, and empty space, then revise and
      re-render until the applicable QA checks pass.
    - Track every generated image file and resolve it to a normalized absolute path.
+   - For differential analysis, verify that both the required boxplot and required heatmap
+     were generated from saved plotted source data before reporting completion.
 5. Interpret in evidence layers.
    - Separate direct observations, method-aware meaning, biological hypotheses, and limits.
    - Explain why the selected visual encoding supports the conclusion.
@@ -235,6 +250,8 @@ The agent may freely choose:
 - whether several result tables should be integrated;
 - labels, palette details, annotation density, and figure dimensions;
 - exploratory statistics appropriate to the supplied design.
+- arbitrary verified contrast labels and comparison structures, including independent,
+  paired, multigroup, repeated-measures, continuous, adjusted, and survival designs.
 
 The agent must not freely change:
 
@@ -247,6 +264,9 @@ The agent must not freely change:
 - exploratory associations into causal or clinical claims.
 - external or ambiguous files into native IOBRpy results;
 - files from different provenance classes into one unlabeled matrix.
+- independent observations into paired observations, or repeated observations into
+  independent samples;
+- visualization-only z scores into an undisclosed statistical-analysis scale.
 
 Do not add a generic `iobrpy-result plot` command or depend on a rigid packaged plotting
 script. Reusable snippets are acceptable only as low-level styling or export helpers.
@@ -261,6 +281,8 @@ Before analysis, verify:
 - NaN, Inf, all-zero, constant, and out-of-range values;
 - whether a composition sums to one and whether a residual category is explicit;
 - whether uncertainty, fit, depth, pairing, batch, or covariate information is available.
+- exact group levels, contrast direction, reference group, analysis unit, and complete-pair
+  counts for any comparison.
 
 Do not silently normalize, impute, filter, or drop samples. Make every such choice explicit
 in code and interpretation.
@@ -296,7 +318,10 @@ Choose deliverables that fit the request. For a publication-oriented task, norma
 - exact plotted source data;
 - concise figure contract and QA notes;
 - concise interpretation and caveats;
-- statistics table when comparisons were performed.
+- statistics table, comparison contract, and sample-group mapping when comparisons were
+  performed;
+- both boxplot and heatmap exports, with exact plotted source data, for every differential
+  analysis.
 
 For every successful visualization request, the final response must include the complete
 absolute path of every generated image file:
