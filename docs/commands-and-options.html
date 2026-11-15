@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
 
-<title>10&nbsp; Commands &amp; common options – IOBRpy Book</title>
+<title>11&nbsp; Commands &amp; common options – IOBRpy Book</title>
 <style>
 /* Default styles provided by pandoc.
 ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
@@ -86,7 +86,7 @@ ul.task-list li input[type="checkbox"] {
       <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
         <i class="bi bi-layout-text-sidebar-reverse"></i>
       </button>
-        <nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="./commands-and-options.html"><span class="chapter-number">10</span>&nbsp; <span class="chapter-title">Commands &amp; common options</span></a></li></ol></nav>
+        <nav class="quarto-page-breadcrumbs" aria-label="breadcrumb"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="./commands-and-options.html"><span class="chapter-number">11</span>&nbsp; <span class="chapter-title">Commands &amp; common options</span></a></li></ol></nav>
         <a class="flex-grow-1" role="navigation" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="Toggle sidebar navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
         </a>
       <button type="button" class="btn quarto-search-button" aria-label="Search" onclick="window.quartoOpenSearch();">
@@ -162,38 +162,44 @@ ul.task-list li input[type="checkbox"] {
 </li>
         <li class="sidebar-item">
   <div class="sidebar-item-container"> 
+  <a href="./suppa.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text"><span class="chapter-number">8</span>&nbsp; <span class="chapter-title">SUPPA &amp; alternative splicing</span></span></a>
+  </div>
+</li>
+        <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
   <a href="./From-FASTQ-to-TPM.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><span class="chapter-number">8</span>&nbsp; <span class="chapter-title">From FASTQ to TPM</span></span></a>
+ <span class="menu-text"><span class="chapter-number">9</span>&nbsp; <span class="chapter-title">From FASTQ to TPM</span></span></a>
   </div>
 </li>
         <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="./TME-profiling.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><span class="chapter-number">9</span>&nbsp; <span class="chapter-title">TME profiling</span></span></a>
+ <span class="menu-text"><span class="chapter-number">10</span>&nbsp; <span class="chapter-title">TME profiling</span></span></a>
   </div>
 </li>
         <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="./commands-and-options.html" class="sidebar-item-text sidebar-link active">
- <span class="menu-text"><span class="chapter-number">10</span>&nbsp; <span class="chapter-title">Commands &amp; common options</span></span></a>
+ <span class="menu-text"><span class="chapter-number">11</span>&nbsp; <span class="chapter-title">Commands &amp; common options</span></span></a>
   </div>
 </li>
         <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="./example/examples.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><span class="chapter-number">11</span>&nbsp; <span class="chapter-title">Examples</span></span></a>
+ <span class="menu-text"><span class="chapter-number">12</span>&nbsp; <span class="chapter-title">Examples</span></span></a>
   </div>
 </li>
         <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="./Troubleshooting.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><span class="chapter-number">12</span>&nbsp; <span class="chapter-title">Troubleshooting</span></span></a>
+ <span class="menu-text"><span class="chapter-number">13</span>&nbsp; <span class="chapter-title">Troubleshooting</span></span></a>
   </div>
 </li>
         <li class="sidebar-item">
   <div class="sidebar-item-container"> 
   <a href="./Citation.html" class="sidebar-item-text sidebar-link">
- <span class="menu-text"><span class="chapter-number">13</span>&nbsp; <span class="chapter-title">Citation</span></span></a>
+ <span class="menu-text"><span class="chapter-number">14</span>&nbsp; <span class="chapter-title">Citation</span></span></a>
   </div>
 </li>
     </ul>
@@ -206,20 +212,20 @@ ul.task-list li input[type="checkbox"] {
     <h2 id="toc-title">Table of contents</h2>
    
   <ul>
-  <li><a href="#runall-from-fastq-to-tme" id="toc-runall-from-fastq-to-tme" class="nav-link active" data-scroll-target="#runall-from-fastq-to-tme"><span class="header-section-number">10.1</span> <code>runall</code> — From FASTQ to TME</a></li>
-  <li><a href="#all-in-one-tme-profiling---tme_profile" id="toc-all-in-one-tme-profiling---tme_profile" class="nav-link" data-scroll-target="#all-in-one-tme-profiling---tme_profile"><span class="header-section-number">10.2</span> All-in-one TME profiling - <code>tme_profile</code></a></li>
-  <li><a href="#from-fastq-through-fastq-quality-control-and-salmonstar-to-tpm" id="toc-from-fastq-through-fastq-quality-control-and-salmonstar-to-tpm" class="nav-link" data-scroll-target="#from-fastq-through-fastq-quality-control-and-salmonstar-to-tpm"><span class="header-section-number">10.3</span> From FASTQ through FASTQ Quality Control and Salmon/STAR to TPM</a>
+  <li><a href="#runall-from-fastq-to-tme" id="toc-runall-from-fastq-to-tme" class="nav-link active" data-scroll-target="#runall-from-fastq-to-tme"><span class="header-section-number">11.1</span> <code>runall</code> — From FASTQ to TME</a></li>
+  <li><a href="#all-in-one-tme-profiling---tme_profile" id="toc-all-in-one-tme-profiling---tme_profile" class="nav-link" data-scroll-target="#all-in-one-tme-profiling---tme_profile"><span class="header-section-number">11.2</span> All-in-one TME profiling - <code>tme_profile</code></a></li>
+  <li><a href="#from-fastq-through-fastq-quality-control-and-salmonstar-to-tpm" id="toc-from-fastq-through-fastq-quality-control-and-salmonstar-to-tpm" class="nav-link" data-scroll-target="#from-fastq-through-fastq-quality-control-and-salmonstar-to-tpm"><span class="header-section-number">11.3</span> From FASTQ through FASTQ Quality Control and Salmon/STAR to TPM</a>
   <ul class="collapse">
-  <li><a href="#salmon-mode" id="toc-salmon-mode" class="nav-link" data-scroll-target="#salmon-mode"><span class="header-section-number">10.3.1</span> Salmon mode</a></li>
-  <li><a href="#star-mode" id="toc-star-mode" class="nav-link" data-scroll-target="#star-mode"><span class="header-section-number">10.3.2</span> STAR mode</a></li>
+  <li><a href="#salmon-mode" id="toc-salmon-mode" class="nav-link" data-scroll-target="#salmon-mode"><span class="header-section-number">11.3.1</span> Salmon mode</a></li>
+  <li><a href="#star-mode" id="toc-star-mode" class="nav-link" data-scroll-target="#star-mode"><span class="header-section-number">11.3.2</span> STAR mode</a></li>
   </ul></li>
-  <li><a href="#optional-mouse-to-human-symbol-mapping" id="toc-optional-mouse-to-human-symbol-mapping" class="nav-link" data-scroll-target="#optional-mouse-to-human-symbol-mapping"><span class="header-section-number">10.4</span> (Optional) Mouse to Human symbol mapping</a></li>
-  <li><a href="#optional-annotate-deduplicate" id="toc-optional-annotate-deduplicate" class="nav-link" data-scroll-target="#optional-annotate-deduplicate"><span class="header-section-number">10.5</span> (Optional) Annotate / de‑duplicate</a></li>
-  <li><a href="#optional-log2-transform" id="toc-optional-log2-transform" class="nav-link" data-scroll-target="#optional-log2-transform"><span class="header-section-number">10.6</span> (Optional) Log2 transform</a></li>
-  <li><a href="#signature-scoring" id="toc-signature-scoring" class="nav-link" data-scroll-target="#signature-scoring"><span class="header-section-number">10.7</span> Signature scoring</a></li>
-  <li><a href="#deconvolution-scoring" id="toc-deconvolution-scoring" class="nav-link" data-scroll-target="#deconvolution-scoring"><span class="header-section-number">10.8</span> Deconvolution / scoring</a></li>
-  <li><a href="#clustering-decomposition" id="toc-clustering-decomposition" class="nav-link" data-scroll-target="#clustering-decomposition"><span class="header-section-number">10.9</span> Clustering / decomposition</a></li>
-  <li><a href="#ligandreceptor" id="toc-ligandreceptor" class="nav-link" data-scroll-target="#ligandreceptor"><span class="header-section-number">10.10</span> Ligand–receptor</a></li>
+  <li><a href="#optional-mouse-to-human-symbol-mapping" id="toc-optional-mouse-to-human-symbol-mapping" class="nav-link" data-scroll-target="#optional-mouse-to-human-symbol-mapping"><span class="header-section-number">11.4</span> (Optional) Mouse to Human symbol mapping</a></li>
+  <li><a href="#optional-annotate-deduplicate" id="toc-optional-annotate-deduplicate" class="nav-link" data-scroll-target="#optional-annotate-deduplicate"><span class="header-section-number">11.5</span> (Optional) Annotate / de‑duplicate</a></li>
+  <li><a href="#optional-log2-transform" id="toc-optional-log2-transform" class="nav-link" data-scroll-target="#optional-log2-transform"><span class="header-section-number">11.6</span> (Optional) Log2 transform</a></li>
+  <li><a href="#signature-scoring" id="toc-signature-scoring" class="nav-link" data-scroll-target="#signature-scoring"><span class="header-section-number">11.7</span> Signature scoring</a></li>
+  <li><a href="#deconvolution-scoring" id="toc-deconvolution-scoring" class="nav-link" data-scroll-target="#deconvolution-scoring"><span class="header-section-number">11.8</span> Deconvolution / scoring</a></li>
+  <li><a href="#clustering-decomposition" id="toc-clustering-decomposition" class="nav-link" data-scroll-target="#clustering-decomposition"><span class="header-section-number">11.9</span> Clustering / decomposition</a></li>
+  <li><a href="#ligandreceptor" id="toc-ligandreceptor" class="nav-link" data-scroll-target="#ligandreceptor"><span class="header-section-number">11.10</span> Ligand–receptor</a></li>
   </ul>
 <div class="toc-actions"><ul><li><a href="https://github.com/IOBR/IOBRpy/edit/main/site/commands-and-options.md" class="toc-action"><i class="bi bi-github"></i>Edit this page</a></li><li><a href="https://github.com/IOBR/IOBRpy/issues/new" class="toc-action"><i class="bi empty"></i>Report an issue</a></li></ul></div></nav>
     </div>
@@ -228,7 +234,7 @@ ul.task-list li input[type="checkbox"] {
 
 <header id="title-block-header" class="quarto-title-block default">
 <div class="quarto-title">
-<h1 class="title"><span class="chapter-number">10</span>&nbsp; <span class="chapter-title">Commands &amp; common options</span></h1>
+<h1 class="title"><span class="chapter-number">11</span>&nbsp; <span class="chapter-title">Commands &amp; common options</span></h1>
 </div>
 
 
@@ -245,8 +251,8 @@ ul.task-list li input[type="checkbox"] {
 </header>
 
 
-<section id="runall-from-fastq-to-tme" class="level2" data-number="10.1">
-<h2 data-number="10.1" class="anchored" data-anchor-id="runall-from-fastq-to-tme"><span class="header-section-number">10.1</span> <code>runall</code> — From FASTQ to TME</h2>
+<section id="runall-from-fastq-to-tme" class="level2" data-number="11.1">
+<h2 data-number="11.1" class="anchored" data-anchor-id="runall-from-fastq-to-tme"><span class="header-section-number">11.1</span> <code>runall</code> — From FASTQ to TME</h2>
 <ul>
 <li><strong>runall</strong>
 <ul>
@@ -261,8 +267,8 @@ ul.task-list li input[type="checkbox"] {
 </ul>
 <hr>
 </section>
-<section id="all-in-one-tme-profiling---tme_profile" class="level2" data-number="10.2">
-<h2 data-number="10.2" class="anchored" data-anchor-id="all-in-one-tme-profiling---tme_profile"><span class="header-section-number">10.2</span> All-in-one TME profiling - <code>tme_profile</code></h2>
+<section id="all-in-one-tme-profiling---tme_profile" class="level2" data-number="11.2">
+<h2 data-number="11.2" class="anchored" data-anchor-id="all-in-one-tme-profiling---tme_profile"><span class="header-section-number">11.2</span> All-in-one TME profiling - <code>tme_profile</code></h2>
 <ul>
 <li><strong>tme_profile</strong>
 <ul>
@@ -273,8 +279,8 @@ ul.task-list li input[type="checkbox"] {
 </ul>
 <hr>
 </section>
-<section id="from-fastq-through-fastq-quality-control-and-salmonstar-to-tpm" class="level2" data-number="10.3">
-<h2 data-number="10.3" class="anchored" data-anchor-id="from-fastq-through-fastq-quality-control-and-salmonstar-to-tpm"><span class="header-section-number">10.3</span> From FASTQ through FASTQ Quality Control and Salmon/STAR to TPM</h2>
+<section id="from-fastq-through-fastq-quality-control-and-salmonstar-to-tpm" class="level2" data-number="11.3">
+<h2 data-number="11.3" class="anchored" data-anchor-id="from-fastq-through-fastq-quality-control-and-salmonstar-to-tpm"><span class="header-section-number">11.3</span> From FASTQ through FASTQ Quality Control and Salmon/STAR to TPM</h2>
 <ul>
 <li><strong>fastq_qc</strong>
 <ul>
@@ -289,8 +295,8 @@ ul.task-list li input[type="checkbox"] {
 <em>(Implementation: automatic MultiQC invocation and output path)</em></li>
 </ul></li>
 </ul>
-<section id="salmon-mode" class="level3" data-number="10.3.1">
-<h3 data-number="10.3.1" class="anchored" data-anchor-id="salmon-mode"><span class="header-section-number">10.3.1</span> Salmon mode</h3>
+<section id="salmon-mode" class="level3" data-number="11.3.1">
+<h3 data-number="11.3.1" class="anchored" data-anchor-id="salmon-mode"><span class="header-section-number">11.3.1</span> Salmon mode</h3>
 <ul>
 <li><strong>batch_salmon</strong>
 <ul>
@@ -319,8 +325,8 @@ ul.task-list li input[type="checkbox"] {
 </ul></li>
 </ul>
 </section>
-<section id="star-mode" class="level3" data-number="10.3.2">
-<h3 data-number="10.3.2" class="anchored" data-anchor-id="star-mode"><span class="header-section-number">10.3.2</span> STAR mode</h3>
+<section id="star-mode" class="level3" data-number="11.3.2">
+<h3 data-number="11.3.2" class="anchored" data-anchor-id="star-mode"><span class="header-section-number">11.3.2</span> STAR mode</h3>
 <ul>
 <li><strong>batch_star_count</strong>
 <ul>
@@ -355,8 +361,8 @@ ul.task-list li input[type="checkbox"] {
 <hr>
 </section>
 </section>
-<section id="optional-mouse-to-human-symbol-mapping" class="level2" data-number="10.4">
-<h2 data-number="10.4" class="anchored" data-anchor-id="optional-mouse-to-human-symbol-mapping"><span class="header-section-number">10.4</span> (Optional) Mouse to Human symbol mapping</h2>
+<section id="optional-mouse-to-human-symbol-mapping" class="level2" data-number="11.4">
+<h2 data-number="11.4" class="anchored" data-anchor-id="optional-mouse-to-human-symbol-mapping"><span class="header-section-number">11.4</span> (Optional) Mouse to Human symbol mapping</h2>
 <ul>
 <li><strong>mouse2human_eset</strong>
 <ul>
@@ -371,8 +377,8 @@ ul.task-list li input[type="checkbox"] {
 </ul>
 <hr>
 </section>
-<section id="optional-annotate-deduplicate" class="level2" data-number="10.5">
-<h2 data-number="10.5" class="anchored" data-anchor-id="optional-annotate-deduplicate"><span class="header-section-number">10.5</span> (Optional) Annotate / de‑duplicate</h2>
+<section id="optional-annotate-deduplicate" class="level2" data-number="11.5">
+<h2 data-number="11.5" class="anchored" data-anchor-id="optional-annotate-deduplicate"><span class="header-section-number">11.5</span> (Optional) Annotate / de‑duplicate</h2>
 <ul>
 <li><strong>anno_eset</strong>
 <ul>
@@ -389,8 +395,8 @@ ul.task-list li input[type="checkbox"] {
 </ul>
 <hr>
 </section>
-<section id="optional-log2-transform" class="level2" data-number="10.6">
-<h2 data-number="10.6" class="anchored" data-anchor-id="optional-log2-transform"><span class="header-section-number">10.6</span> (Optional) Log2 transform</h2>
+<section id="optional-log2-transform" class="level2" data-number="11.6">
+<h2 data-number="11.6" class="anchored" data-anchor-id="optional-log2-transform"><span class="header-section-number">11.6</span> (Optional) Log2 transform</h2>
 <ul>
 <li><strong>log2_eset</strong>
 <ul>
@@ -400,8 +406,8 @@ ul.task-list li input[type="checkbox"] {
 </ul>
 <hr>
 </section>
-<section id="signature-scoring" class="level2" data-number="10.7">
-<h2 data-number="10.7" class="anchored" data-anchor-id="signature-scoring"><span class="header-section-number">10.7</span> Signature scoring</h2>
+<section id="signature-scoring" class="level2" data-number="11.7">
+<h2 data-number="11.7" class="anchored" data-anchor-id="signature-scoring"><span class="header-section-number">11.7</span> Signature scoring</h2>
 <ul>
 <li><strong>calculate_sig_score</strong>
 <ul>
@@ -416,8 +422,8 @@ Groups: <code>go_bp</code>, <code>go_cc</code>, <code>go_mf</code>, <code>signat
 </ul>
 <hr>
 </section>
-<section id="deconvolution-scoring" class="level2" data-number="10.8">
-<h2 data-number="10.8" class="anchored" data-anchor-id="deconvolution-scoring"><span class="header-section-number">10.8</span> Deconvolution / scoring</h2>
+<section id="deconvolution-scoring" class="level2" data-number="11.8">
+<h2 data-number="11.8" class="anchored" data-anchor-id="deconvolution-scoring"><span class="header-section-number">11.8</span> Deconvolution / scoring</h2>
 <ul>
 <li><strong>cibersort</strong>
 <ul>
@@ -477,8 +483,8 @@ Groups: <code>go_bp</code>, <code>go_cc</code>, <code>go_mf</code>, <code>signat
 </ul>
 <hr>
 </section>
-<section id="clustering-decomposition" class="level2" data-number="10.9">
-<h2 data-number="10.9" class="anchored" data-anchor-id="clustering-decomposition"><span class="header-section-number">10.9</span> Clustering / decomposition</h2>
+<section id="clustering-decomposition" class="level2" data-number="11.9">
+<h2 data-number="11.9" class="anchored" data-anchor-id="clustering-decomposition"><span class="header-section-number">11.9</span> Clustering / decomposition</h2>
 <ul>
 <li><strong>tme_cluster</strong>
 <ul>
@@ -517,8 +523,8 @@ Groups: <code>go_bp</code>, <code>go_cc</code>, <code>go_mf</code>, <code>signat
 </ul>
 <hr>
 </section>
-<section id="ligandreceptor" class="level2" data-number="10.10">
-<h2 data-number="10.10" class="anchored" data-anchor-id="ligandreceptor"><span class="header-section-number">10.10</span> Ligand–receptor</h2>
+<section id="ligandreceptor" class="level2" data-number="11.10">
+<h2 data-number="11.10" class="anchored" data-anchor-id="ligandreceptor"><span class="header-section-number">11.10</span> Ligand–receptor</h2>
 <ul>
 <li><strong>LR_cal</strong>
 <ul>
@@ -938,12 +944,12 @@ Groups: <code>go_bp</code>, <code>go_cc</code>, <code>go_mf</code>, <code>signat
 <nav class="page-navigation">
   <div class="nav-page nav-page-previous">
       <a href="./TME-profiling.html" class="pagination-link" aria-label="TME profiling">
-        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text"><span class="chapter-number">9</span>&nbsp; <span class="chapter-title">TME profiling</span></span>
+        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text"><span class="chapter-number">10</span>&nbsp; <span class="chapter-title">TME profiling</span></span>
       </a>          
   </div>
   <div class="nav-page nav-page-next">
       <a href="./example/examples.html" class="pagination-link" aria-label="Examples">
-        <span class="nav-page-text"><span class="chapter-number">11</span>&nbsp; <span class="chapter-title">Examples</span></span> <i class="bi bi-arrow-right-short"></i>
+        <span class="nav-page-text"><span class="chapter-number">12</span>&nbsp; <span class="chapter-title">Examples</span></span> <i class="bi bi-arrow-right-short"></i>
       </a>
   </div>
 </nav>
