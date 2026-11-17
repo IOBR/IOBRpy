@@ -654,7 +654,7 @@
     "href": "Citation.html#hla-typing",
     "title": "14  Citation",
     "section": "14.5 HLA typing",
-    "text": "14.5 HLA typing\n\nSpecHLA: SpecHLA enables full-resolution HLA typing from sequencing data. Cell Reports Methods (2023). https://doi.org/10.1016/j.crmeth.2023.100589",
+    "text": "14.5 HLA typing\n\nSpecHLA: SpecHLA enables full-resolution HLA typing from sequencing data. Cell Reports Methods (2023). https://doi.org/10.1016/j.crmeth.2023.100589\nBWA-MEM: Aligning sequence reads, clone sequences and assembly contigs with BWA-MEM. arXiv preprint (2013). https://doi.org/10.48550/arXiv.1303.3997\nBowtie 2: Fast gapped-read alignment with Bowtie 2. Nature Methods (2012). https://doi.org/10.1038/nmeth.1923\nSAMtools / BCFtools: Twelve years of SAMtools and BCFtools. GigaScience (2021). https://doi.org/10.1093/gigascience/giab008\nHTSlib: HTSlib: C library for reading/writing high-throughput sequencing data. GigaScience (2021). https://doi.org/10.1093/gigascience/giab007\nbamUtil / GotCloud: An efficient and scalable analysis framework for variant extraction and refinement from population-scale DNA sequence data. Genome Research (2015). https://doi.org/10.1101/gr.176552.114\nFreeBayes: Haplotype-based variant detection from short-read sequencing. arXiv preprint (2012). https://doi.org/10.48550/arXiv.1207.3907\nFermiKit: FermiKit: assembly-based variant calling for Illumina resequencing data. Bioinformatics (2015). https://doi.org/10.1093/bioinformatics/btv440\nBLAST+: BLAST+: architecture and applications. BMC Bioinformatics (2009). https://doi.org/10.1186/1471-2105-10-421\nSpecHap: SpecHap: a diploid phasing algorithm based on spectral graph theory. Nucleic Acids Research (2021). https://doi.org/10.1093/nar/gkab709\nHapCUT2 / ExtractHAIRs: HapCUT2: robust and accurate haplotype assembly for diverse sequencing technologies. Genome Research (2017). https://doi.org/10.1101/gr.213462.116\nvcflib: A spectrum of free software tools for processing the VCF variant call format: vcflib, bio-vcf, cyvcf2, hts-nim and slivar. PLOS Computational Biology (2022). https://doi.org/10.1371/journal.pcbi.1009123",
     "crumbs": [
       "<span class='chapter-number'>14</span>  <span class='chapter-title'>Citation</span>"
     ]
@@ -665,6 +665,16 @@
     "title": "14  Citation",
     "section": "14.6 TCR/BCR repertoire analysis",
     "text": "14.6 TCR/BCR repertoire analysis\n\nTRUST4: TRUST4: immune repertoire reconstruction from bulk and single-cell RNA-seq data. Nature Methods (2021). https://doi.org/10.1038/s41592-021-01142-2",
+    "crumbs": [
+      "<span class='chapter-number'>14</span>  <span class='chapter-title'>Citation</span>"
+    ]
+  },
+  {
+    "objectID": "Citation.html#alternative-splicing",
+    "href": "Citation.html#alternative-splicing",
+    "title": "14  Citation",
+    "section": "14.7 Alternative splicing",
+    "text": "14.7 Alternative splicing\n\nSUPPA: Leveraging transcript quantification for fast computation of alternative splicing profiles. RNA (2015). https://doi.org/10.1261/rna.051557.115\nSUPPA2: SUPPA2: fast, accurate, and uncertainty-aware differential splicing analysis across multiple conditions. Genome Biology (2018). https://doi.org/10.1186/s13059-018-1417-1",
     "crumbs": [
       "<span class='chapter-number'>14</span>  <span class='chapter-title'>Citation</span>"
     ]
