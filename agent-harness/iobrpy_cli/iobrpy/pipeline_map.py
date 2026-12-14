@@ -234,6 +234,7 @@ def analyze_pipeline_path(
     max_entries: int = 8000,
     quick: bool = False,
     focus: Optional[Iterable[str]] = None,
+    discover_unfocused: bool = False,
 ) -> Dict[str, Any]:
     path = path.expanduser()
     if quick:
@@ -264,26 +265,31 @@ def analyze_pipeline_path(
         priority_patterns=priority_patterns,
         quick=quick,
         focus=focus,
+        discover_unfocused=discover_unfocused,
     )
     entries = scan["entries"]
     entry_matcher = _build_entry_matcher(entries)
+    directories = set(scan.get("directories", []))
+    files_only = [entry for entry in entries if entry not in directories]
+    file_matcher = _build_entry_matcher(files_only) if directories else entry_matcher
 
     strong_detected: Set[str] = set()
     weak_detected: Set[str] = set()
     strong_evidence: Dict[str, List[str]] = {}
     weak_evidence: Dict[str, List[str]] = {}
+    path_checks = {
+        "raw_fastq": _looks_like_raw_fastq_path,
+        "salmon_quant": lambda path: Path(path).name.lower() == "quant.sf",
+        "tpm_matrix": _looks_like_confident_tpm_path_match,
+    }
     for stage in rules.get("stages", []):
         stage_id = stage["id"]
-        stage_matches = _collect_stage_matches(entries, stage.get("detect_any", []), matcher=entry_matcher)
-        weak_matches = _collect_stage_matches(entries, stage.get("detect_weak", []), matcher=entry_matcher)
-        if stage_id == "raw_fastq":
-            stage_matches = [match for match in stage_matches if _looks_like_raw_fastq_path(match)]
-            weak_matches = [match for match in weak_matches if _looks_like_raw_fastq_path(match)]
-        elif stage_id == "salmon_quant":
-            stage_matches = [match for match in stage_matches if Path(match).name.lower() == "quant.sf"]
-            weak_matches = [match for match in weak_matches if Path(match).name.lower() == "quant.sf"]
-        elif stage_id == "tpm_matrix":
-            stage_matches = [match for match in stage_matches if _looks_like_confident_tpm_path_match(match)]
+        # A directory called e.g. sample.fq.gz cannot establish a file stage.
+        stage_matches = file_matcher.collect(
+            stage.get("detect_any", []),
+            accept=path_checks.get(stage_id),
+        )
+        weak_matches = entry_matcher.collect(stage.get("detect_weak", []))
         if stage_matches:
             strong_detected.add(stage_id)
             strong_evidence[stage_id] = stage_matches
@@ -297,7 +303,8 @@ def analyze_pipeline_path(
         entries,
         priority_patterns=priority_patterns if quick else None,
         max_preview_files=content_preview_limit,
-        entry_matcher=entry_matcher,
+        entry_matcher=file_matcher,
+        file_entries=files_only,
     )
     for stage_id, matches in content_signatures.get("stage_matches", {}).items():
         strong_detected.add(stage_id)
@@ -325,7 +332,7 @@ def analyze_pipeline_path(
             strong_evidence.pop(stage_id, None)
 
     supported_weak = _resolve_supported_weak_stages(strong_detected, weak_detected, stage_index)
-    completed = _closure_with_implies(strong_detected | supported_weak, stage_index)
+    completed = strong_detected | supported_weak
     ordered_completed = _ordered_stage_ids(completed)
     current_stage = _find_current_stage(completed, stage_index)
     current_label = _localized_copy_value(_stage_copy(current_stage, stage_index), "label") if current_stage else "Unclassified"
@@ -333,15 +340,6 @@ def analyze_pipeline_path(
     next_stage_ids = _infer_next_stage_ids(completed)
     roadmap = _roadmap_links(rules)
     stage_rows = _stage_completion_rows(rules, stage_index, strong_detected, supported_weak, completed, strong_evidence, weak_evidence)
-
-    if any(stage in completed for stage in ("prepare_salmon", "count2tpm")) and "tpm_matrix" not in completed:
-        completed.add("tpm_matrix")
-        ordered_completed = _ordered_stage_ids(completed)
-        stage_rows = _stage_completion_rows(rules, stage_index, strong_detected, supported_weak, completed, strong_evidence, weak_evidence)
-        current_stage = _find_current_stage(completed, stage_index)
-        current_label = _localized_copy_value(_stage_copy(current_stage, stage_index), "label") if current_stage else current_label
-        current_label_zh = _localized_copy_value(_stage_copy(current_stage, stage_index), "label", "zh") if current_stage else current_label_zh
-        next_stage_ids = _infer_next_stage_ids(completed)
 
     deconvolution_methods = _deconvolution_methods_from_function_detections(function_detections)
     missing_downstream_analysis_suggestions = _missing_downstream_analysis_suggestions(completed, deconvolution_methods)
@@ -364,6 +362,9 @@ def analyze_pipeline_path(
     detected_stage_ids = strong_detected | supported_weak
     preview_texts = content_signatures.get("preview_texts", {})
     external_analysis_hints = _detect_external_analysis_hints(entries, detected_stage_ids, preview_texts, entry_matcher=entry_matcher)
+    stage_parents = content_signatures.get("stage_parents", [])
+    scan["stage_parent_count"] = len(stage_parents)
+    scan["stage_parents"] = stage_parents[:20]
     scan_limit_messages = _scan_limit_messages(path, scan)
     checklist_display_hints = _scan_checklist_display_hints(entries)
     scenario = _scenario_payload(
@@ -428,6 +429,13 @@ def analyze_pipeline_path(
             "truncated_reason_ids": scan.get("truncated_reason_ids", []),
             "depth_limited_dir_count": scan["depth_limited_dir_count"],
             "depth_limited_dirs": scan["depth_limited_dirs"],
+            "unreadable_dir_count": scan.get("unreadable_dir_count", 0),
+            "unreadable_dirs": scan.get("unreadable_dirs", []),
+            "discovery_dir_count": scan.get("discovery_dir_count", 0),
+            "bulk_discovery_dir_count": scan.get("bulk_discovery_dir_count", 0),
+            "unprobed_dir_count": scan.get("unprobed_dir_count", 0),
+            "stage_parent_count": scan["stage_parent_count"],
+            "stage_parents": scan["stage_parents"],
             "strategy": scan["strategy"],
             "quick_skipped_generic_dir_count": scan["quick_skipped_generic_dir_count"],
             "sampled_bulk_stage_dir_count": scan["sampled_bulk_stage_dir_count"],
@@ -447,6 +455,7 @@ def analyze_pipeline_path(
         "weak_hint_stages": _ordered_stage_ids(weak_detected - supported_weak - strong_detected),
         "detected_stages": _ordered_stage_ids(detected_stage_ids),
         "completed_stages": ordered_completed,
+        "inferred_stages": _ordered_stage_ids(_closure_with_implies(completed, stage_index) - completed),
         "completed_stage_labels": _ordered_labels(ordered_completed, stage_index),
         "completed_stage_labels_zh": _ordered_labels(ordered_completed, stage_index, language="zh"),
         "completed_stage_summaries": _stage_summary_list(ordered_completed, stage_index, completed=True),
@@ -511,7 +520,7 @@ def _investigation_note_text(
 ) -> Tuple[str, str]:
     sample_text = ", ".join(sample_paths[:3]) if sample_paths else "candidate files under the scanned path"
     sample_text_zh = "、".join(sample_paths[:3]) if sample_paths else "扫描路径下的候选文件"
-    if bucket_counts.get("iobrpy_confirmed_results"):
+    if bucket_counts.get("content_compatible_results"):
         return (
             f"CLI-native existing-result investigation confirmed additional result files such as: {sample_text}.",
             f"CLI 原生已有结果调查进一步确认了额外结果文件，例如：{sample_text_zh}。",
@@ -560,7 +569,7 @@ def _apply_existing_result_investigation(
         if bucket_counts.get("external_tool_results") and not strict_iobrpy_only:
             updated_item["checked"] = True
             updated_item["status"] = "external" if allows_external_status else "completed"
-        elif bucket_counts.get("iobrpy_confirmed_results") and updated_item.get("status") == "pending":
+        elif bucket_counts.get("content_compatible_results") and updated_item.get("status") == "pending":
             updated_item["checked"] = True
             updated_item["status"] = "completed"
         elif (
@@ -585,6 +594,29 @@ def _apply_existing_result_investigation(
     return payload
 
 
+def _review_mapped_inputs(payload: Dict[str, Any]) -> None:
+    """Keep the inventory visible without advertising a cross-project or wrong-scale run."""
+    if payload.get("scan", {}).get("stage_parent_count", 0) > 1:
+        reason = "Select a single project and verify sample membership before choosing a workflow."
+        reason_zh = "请先选定一个项目并核实样本归属，再选择流程。"
+    elif payload.get("current_stage") == "tpm_matrix" and any(
+        item.get("linear_tpm_unverified") for item in payload.get("workflow_checklist", [])
+    ):
+        reason = "Only a possibly logged matrix was found. Verify the input scale and locate linear gene TPM for tme_profile."
+        reason_zh = "仅找到疑似已取对数的矩阵。请核实表达尺度，使用 tme_profile 前须找到线性基因 TPM。"
+    else:
+        return
+    payload.update(
+        input_review_reason=reason, input_review_reason_zh=reason_zh,
+        resume_recommended=False, rerun_recommended=False,
+        suggested_commands=[], suggested_command_details=[], missing_downstream_analysis_suggestions=[],
+        recommended_action={"id": "verify_inputs", "label": "Verify inputs", "why": reason, "why_zh": reason_zh},
+        scenario={"id": "verify_inputs", "label": "Verify inputs", "summary": reason, "summary_zh": reason_zh,
+                  "recommended_choice": "verify_inputs", "choice_details": []},
+        decision_prompt=reason, choices=["verify_inputs"],
+    )
+
+
 def map_pipeline_path(
     path: Path,
     *,
@@ -597,6 +629,7 @@ def map_pipeline_path(
     auto_investigate_existing: bool = True,
 ) -> Dict[str, Any]:
     requested_focus = list(focus or [])
+    focus = requested_focus
     requested_limits = {
         "max_depth": max_depth,
         "max_entries": max_entries,
@@ -652,7 +685,10 @@ def map_pipeline_path(
     auto_scan_retry_performed = False
     auto_scan_retry_reason = ""
     auto_investigate_reason_ids: List[str] = []
-    payload = analyze_pipeline_path(path, max_depth=max_depth, max_entries=max_entries, quick=quick, focus=focus)
+    payload = analyze_pipeline_path(
+        path, max_depth=max_depth, max_entries=max_entries, quick=quick, focus=focus,
+        discover_unfocused=deep_scan_plan_performed,
+    )
 
     if auto_scan_retry and payload.get("success") and payload.get("scan_retry_recommended"):
         retry_limits = payload.get("scan_retry_limits", {})
@@ -660,7 +696,10 @@ def map_pipeline_path(
         retry_max_entries = int(retry_limits.get("max_entries", max_entries))
         if retry_max_depth != max_depth or retry_max_entries != max_entries:
             auto_scan_retry_reason = payload.get("scan_warning", "")
-            payload = analyze_pipeline_path(path, max_depth=retry_max_depth, max_entries=retry_max_entries, quick=False, focus=focus)
+            payload = analyze_pipeline_path(
+                path, max_depth=retry_max_depth, max_entries=retry_max_entries, quick=False, focus=focus,
+                discover_unfocused=deep_scan_plan_performed,
+            )
             auto_scan_retry_performed = True
 
     if payload.get("success"):
@@ -716,6 +755,7 @@ def map_pipeline_path(
                 payload,
                 strict_iobrpy_investigation_item_ids=_STRICT_IOBRPY_INVESTIGATION_ITEM_IDS,
             )
+        _review_mapped_inputs(payload)
         payload["agent_rendering_hints"] = _agent_rendering_hints_payload(payload)
 
     return payload
@@ -848,7 +888,6 @@ from .pipeline_map_detection import (
 )
 
 from .pipeline_map_guidance import (
-    _has_salmon_tpm_like_evidence,
     _localized_group_value,
     _agent_term_tokens,
     _dedupe_terms,

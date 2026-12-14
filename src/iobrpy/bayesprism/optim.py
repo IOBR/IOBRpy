@@ -1,11 +1,11 @@
 import numpy as np
-import multiprocessing
 import xarray as xr 
 from scipy.optimize import minimize
 import pandas as pd
 
 from . import process_input
 from . import references as rf
+from .parallel import run_tasks
 
 
 def logsumexp(x):
@@ -48,8 +48,7 @@ def optimize_psi_multi(phi_t, pgi_t_log, Z_gt_t, Z_t_t, prior_num):
             "prior_num": prior_num}
     res = minimize(fun = log_posterior_gamma, x0 = np.zeros(phi_t.shape[0]), 
                     args = args, method = "CG", jac = log_posterior_gamma_grad)
-    value =  [log_posterior_gamma(x, args = args) for x in res.x] 
-    return (res.x, value)
+    return res.x, res.fun
 
 
 def optimize_psi(phi, Z_gt, prior_num, opt_control):
@@ -60,8 +59,7 @@ def optimize_psi(phi, Z_gt, prior_num, opt_control):
     Z_t = np.sum(Z_gt, axis = 0)
 
     star_input = [(phi[i,:], phi_log[i,:], Z_gt[:,i], Z_t[i], prior_num) for i in range(phi.shape[0])]
-    with multiprocessing.Pool(processes = opt_control['n.cores']) as pool:
-        results = pool.starmap(optimize_psi_multi, star_input)
+    results = run_tasks(optimize_psi_multi, star_input, opt_control['n.cores'])
 
     opt_gamma = np.vstack([res for (res, val) in results])
     value = np.sum([val for (res, val) in results])

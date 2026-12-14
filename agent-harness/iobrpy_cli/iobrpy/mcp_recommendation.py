@@ -585,6 +585,8 @@ def _recommended_and_alternative_commands(
     recommendation: Dict[str, Any],
     task: str,
 ) -> Dict[str, List[Dict[str, Any]]]:
+    if recommendation.get("requires_clarification"):
+        return {"recommended": [], "alternatives": [], "latent": []}
     recommended: List[Dict[str, Any]] = []
     alternatives: List[Dict[str, Any]] = []
     latent: List[Dict[str, Any]] = []
@@ -650,6 +652,9 @@ def _recommended_and_alternative_commands(
                 category="primary_recommendation",
                 priority=10,
             )
+
+    if recommended_command == "suppa":
+        return {"recommended": recommended, "alternatives": [], "latent": []}
 
     suggested_invocations = []
     for key in ("suggested_commands",):
@@ -752,7 +757,7 @@ def _recommended_and_alternative_commands(
             seen,
             "bayesprism",
             map_payload=map_payload,
-            reason="The default TME bundle is partially complete. BayesPrism is not part of that bundle, but it is still available as an optional standalone Bayesian branch that can usually reuse the existing TPM-like matrix and the bundled BayesPrism reference.",
+            reason="The default TME bundle is partially complete. BayesPrism is not part of that bundle, but it is still available as an optional standalone Bayesian branch requiring bulk counts compatible with the selected reference.",
             category="missing_optional_downstream_method",
             priority=42,
         )

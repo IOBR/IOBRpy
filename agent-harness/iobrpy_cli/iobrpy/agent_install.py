@@ -281,11 +281,15 @@ def install_codex_skill(
     source = packaged_codex_skill_dir()
     destination = _codex_home(codex_home) / "skills" / CODEX_SKILL_NAME
     if destination.exists() and not force:
+        matches = codex_skill_status(codex_home=codex_home).status == "installed"
         return InstallRecord(
             client="codex",
             component="skill",
-            status="already_installed",
-            message="Codex skill already exists. Re-run with --force to overwrite it.",
+            status="already_installed" if matches else "mismatched",
+            message=(
+                "Codex skill was already installed."
+                if matches else "Codex skill differs from the package. Review local changes before replacing it with --force."
+            ),
             target=str(destination),
         )
 
@@ -353,8 +357,8 @@ def codex_skill_status(*, codex_home: Optional[Path] = None) -> StatusRecord:
     return StatusRecord(
         client="codex",
         component="skill",
-        status="installed",
-        message="Codex skill is installed.",
+        status="installed" if matches_packaged else "mismatched",
+        message="Codex skill is installed." if matches_packaged else "Codex skill differs from the packaged instructions.",
         target=str(destination),
         details={
             "packaged_source": str(source),
@@ -363,6 +367,14 @@ def codex_skill_status(*, codex_home: Optional[Path] = None) -> StatusRecord:
             "has_openai_yaml": openai_yaml.exists(),
         },
     )
+
+
+def _codex_plugin_instructions_match(source: Path, destination: Path) -> bool:
+    for relative in (".codex-plugin/plugin.json", "commands/iobrpy.md"):
+        installed = destination / relative
+        if not installed.is_file() or installed.read_text(encoding="utf-8") != (source / relative).read_text(encoding="utf-8"):
+            return False
+    return True
 
 
 def install_codex_plugin(
@@ -399,6 +411,14 @@ def install_codex_plugin(
                     component="plugin",
                     status="failed",
                     message="Existing Codex plugin path is missing `.codex-plugin/plugin.json`. Re-run with --force to replace it.",
+                    target=str(destination),
+                )
+            if not _codex_plugin_instructions_match(source, destination):
+                return InstallRecord(
+                    client="codex",
+                    component="plugin",
+                    status="mismatched",
+                    message="Codex plugin differs from the package. Review local changes before replacing it with --force.",
                     target=str(destination),
                 )
     else:
@@ -500,9 +520,7 @@ def codex_plugin_status(*, codex_home: Optional[Path] = None) -> StatusRecord:
         ),
         None,
     )
-    packaged_manifest = (source / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8")
-    installed_manifest = manifest.read_text(encoding="utf-8")
-    if marketplace_entry == expected_entry and installed_manifest == packaged_manifest:
+    if marketplace_entry == expected_entry and _codex_plugin_instructions_match(source, destination):
         return StatusRecord(
             client="codex",
             component="plugin",
@@ -1596,8 +1614,10 @@ def agent_status_bundle(
     next_steps: List[str] = []
     if any(record.client == "codex" and record.component == "skill" and record.status == "not_installed" for record in records):
         next_steps.append("Install the Codex skill with `iobrpy-cli agent install --client codex --no-mcp` or rerun the default Codex bootstrap command.")
-    if any(record.client == "codex" and record.component == "plugin" and record.status in {"not_installed", "mismatched", "invalid_config"} for record in records):
+    if any(record.client == "codex" and record.component == "plugin" and record.status in {"not_installed", "invalid_config"} for record in records):
         next_steps.append("Install or refresh the Codex plugin bundle with `iobrpy-cli agent install --client codex --no-mcp`.")
+    if any(record.client == "codex" and record.component in {"skill", "plugin"} and record.status == "mismatched" for record in records):
+        next_steps.append("Review local changes before replacing Codex instructions with `iobrpy-cli agent install --client codex --no-mcp --force`.")
     if any(record.client == "codex" and record.component in {"result_skill", "result_plugin"} and record.status in {"not_installed", "mismatched", "invalid_config"} for record in records):
         next_steps.append("Install or refresh the IOBRpy result skill and plugin with `iobrpy-cli agent install --client codex --no-mcp --force`.")
     if any(record.client == "codex" and record.component == "mcp" and record.status in {"not_configured", "mismatched", "invalid_config"} for record in records):

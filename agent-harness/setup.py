@@ -20,7 +20,7 @@ PACKAGES = [
 
 setup(
     name="iobrpy-cli",
-    version="0.2.2",
+    version="0.2.3",
     description="CLI harness for IOBRpy with REPL support and JSON output",
     long_description=README_PATH.read_text(encoding='utf-8') if README_PATH.exists() else (
         "CLI harness for IOBRpy (Immuno-Oncology Biological Research using Python) "
@@ -66,7 +66,7 @@ setup(
 
     install_requires=[
         "click>=8.0",
-        "pandas>=1.5",
+        "pandas>=1.5,<3",
         "prompt-toolkit>=3.0",
         "iobrpy>=0.2.2",
     ],

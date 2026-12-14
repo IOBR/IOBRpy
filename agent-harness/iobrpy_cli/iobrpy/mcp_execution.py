@@ -106,19 +106,6 @@ def _materialize_output_targets_from_arguments(arguments: Dict[str, Any]) -> Lis
         output_dirs.append(_directory_target_for_output_path(Path(value)))
     return _materialize_directory_targets(output_dirs)
 
-def _materialize_output_targets_for_step(step: Dict[str, Any]) -> List[str]:
-    paths: List[Path] = []
-    suggested_arguments = step.get("suggested_arguments", {})
-    if isinstance(suggested_arguments, dict):
-        for key in ("output", "outdir"):
-            value = suggested_arguments.get(key)
-            if isinstance(value, str) and value:
-                paths.append(_directory_target_for_output_path(Path(value)))
-    expected_output = step.get("expected_output")
-    if isinstance(expected_output, str) and expected_output:
-        paths.append(_directory_target_for_output_path(Path(expected_output)))
-    return _materialize_directory_targets(paths)
-
 def _trim_output_excerpt(text: str, limit: int = 1200) -> str:
     if len(text) <= limit:
         return text
@@ -143,22 +130,6 @@ def _summarize_failure_for_transport(result: Dict[str, Any]) -> Dict[str, Any]:
         summary["recovered_from_failure"] = True
     return summary
 
-def _auto_recovery_step_output_paths(step: Dict[str, Any]) -> List[str]:
-    expected_output = step.get("expected_output")
-    if isinstance(expected_output, str):
-        return _host._dedupe_text_values([expected_output], limit=12)
-    if isinstance(expected_output, list):
-        return _host._dedupe_text_values(expected_output, limit=12)
-    return []
-
-def _generated_output_paths_from_step_records(step_records: Sequence[Dict[str, Any]]) -> List[str]:
-    generated_paths: List[str] = []
-    for record in step_records:
-        if not record.get("success"):
-            continue
-        generated_paths.extend(record.get("generated_output_paths", []))
-    return _host._dedupe_text_values(generated_paths, limit=24)
-
 def _auto_recovery_step_record(
     index: int,
     step: Dict[str, Any],
@@ -175,13 +146,6 @@ def _auto_recovery_step_record(
         "returncode": result.get("returncode"),
         "invocation": result.get("invocation"),
     }
-    expected_outputs = _auto_recovery_step_output_paths(step)
-    if expected_outputs:
-        record["expected_output"] = expected_outputs[0] if len(expected_outputs) == 1 else expected_outputs
-        if result.get("success"):
-            record["generated_output_paths"] = expected_outputs
-    if result.get("recovered_from_failure"):
-        record["recovered_from_failure"] = True
     if not result.get("success"):
         record["failure"] = _summarize_failure_for_transport(result)
     return record
@@ -197,7 +161,6 @@ def _attempt_retry_after_preparing_output_targets(
     retry_result = _execute_native_command(
         command_name,
         arguments,
-        allow_recovery_path=False,
         allow_output_dir_retry=False,
     )
     retry_step = _auto_recovery_step_record(
@@ -222,71 +185,11 @@ def _attempt_retry_after_preparing_output_targets(
         payload["failed_step"] = retry_step
     return payload, retry_result if retry_result.get("success") else None
 
-def _attempt_preferred_upstream_recovery_path(
-    command_name: str,
-    original_arguments: Dict[str, Any],
-    recovery_paths: Sequence[Dict[str, Any]],
-) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
-    if not recovery_paths:
-        return None, None
-
-    chosen_path = next((path for path in recovery_paths if path.get("preferred")), recovery_paths[0])
-    step_records: List[Dict[str, Any]] = []
-    final_result: Optional[Dict[str, Any]] = None
-
-    for index, step in enumerate(chosen_path.get("steps", []), start=1):
-        step_command = step.get("command")
-        if not isinstance(step_command, str) or not step_command:
-            continue
-        step_arguments = step.get("suggested_arguments", {})
-        if not isinstance(step_arguments, dict):
-            step_arguments = {}
-        if not step_arguments and step_command == command_name:
-            step_arguments = dict(original_arguments)
-        created_output_targets = _materialize_output_targets_for_step(step)
-        step_result = _execute_native_command(
-            step_command,
-            step_arguments,
-            allow_recovery_path=False,
-            allow_output_dir_retry=True,
-        )
-        step_record = _auto_recovery_step_record(index, step, step_result, created_output_targets)
-        step_records.append(step_record)
-        if not step_result.get("success"):
-            payload = {
-                "attempted": True,
-                "mode": "follow_preferred_upstream_recovery_path",
-                "used_path_id": chosen_path.get("id"),
-                "path_title": chosen_path.get("title"),
-                "path_reason": chosen_path.get("why_this_path_exists"),
-                "success": False,
-                "steps": step_records,
-                "failed_step": step_record,
-                "generated_output_paths": _generated_output_paths_from_step_records(step_records),
-            }
-            return payload, None
-        final_result = step_result
-
-    generated_output_paths = _generated_output_paths_from_step_records(step_records)
-    payload = {
-        "attempted": True,
-        "mode": "follow_preferred_upstream_recovery_path",
-        "used_path_id": chosen_path.get("id"),
-        "path_title": chosen_path.get("title"),
-        "path_reason": chosen_path.get("why_this_path_exists"),
-        "success": True,
-        "steps": step_records,
-    }
-    if generated_output_paths:
-        payload["generated_output_paths"] = generated_output_paths
-    return payload, final_result
-
 def _maybe_auto_recover_native_failure(
     command_name: str,
     arguments: Dict[str, Any],
     failure_guidance: Dict[str, Any],
     *,
-    allow_recovery_path: bool,
     allow_output_dir_retry: bool,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
     classification = failure_guidance.get("classification", {})
@@ -297,22 +200,12 @@ def _maybe_auto_recover_native_failure(
         if auto_recovery is not None:
             return auto_recovery, recovered_result
 
-    recovery_paths = failure_guidance.get("upstream_recovery_paths", [])
-    if (
-        allow_recovery_path
-        and classification.get("retryable")
-        and isinstance(recovery_paths, list)
-        and recovery_paths
-    ):
-        return _attempt_preferred_upstream_recovery_path(command_name, arguments, recovery_paths)
-
     return None, None
 
 def _execute_native_command(
     command_name: str,
     arguments: Dict[str, Any],
     *,
-    allow_recovery_path: bool,
     allow_output_dir_retry: bool,
 ) -> Dict[str, Any]:
     argv = _host._build_cli_argv(command_name, arguments)
@@ -334,25 +227,16 @@ def _execute_native_command(
         command_name,
         arguments,
         failure_guidance,
-        allow_recovery_path=allow_recovery_path,
         allow_output_dir_retry=allow_output_dir_retry,
     )
     if auto_recovery is not None:
         result["auto_recovery"] = auto_recovery
         if recovered_result is not None and recovered_result.get("success"):
             recovered = dict(recovered_result)
-            nested_auto_recovery = recovered.get("auto_recovery")
-            nested_initial_failure = recovered.get("initial_failure")
-            if nested_auto_recovery is not None:
-                auto_recovery["final_step_auto_recovery"] = nested_auto_recovery
-            if nested_initial_failure is not None:
-                auto_recovery["final_step_initial_failure"] = nested_initial_failure
             recovered["recovered_from_failure"] = True
             recovered["initial_failure"] = _summarize_failure_for_transport(result)
             recovered["failure_guidance"] = failure_guidance
             recovered["auto_recovery"] = auto_recovery
-            if auto_recovery.get("generated_output_paths"):
-                recovered["recovery_generated_output_paths"] = auto_recovery["generated_output_paths"]
             return recovered
 
     return result
@@ -364,11 +248,10 @@ def call_tool(command_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
     public_arguments, internal_arguments = _split_internal_native_arguments(arguments)
     allow_auto_recovery = _coerce_internal_bool(
         internal_arguments.get("_allow_auto_recovery"),
-        default=True,
+        default=False,
     )
     return _execute_native_command(
         command_name,
         public_arguments,
-        allow_recovery_path=allow_auto_recovery,
         allow_output_dir_retry=allow_auto_recovery,
     )

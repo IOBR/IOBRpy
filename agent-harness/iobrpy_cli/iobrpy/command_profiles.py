@@ -10,6 +10,7 @@ from typing import Any, Dict, List
 COMMAND_PROFILES: Dict[str, Dict[str, Any]] = {
     "suppa": {
         "summary": "Export human event PSI and optional isoform PSI matrices for all input samples using bundled SUPPA.",
+        "detailed_description": "Use transcript-level TPM or Salmon quantification to export PSI matrices. When inspecting an existing directory with iobrpy-cli map, check event PSI and optional isoform PSI separately. A log or summary.json alone does not confirm event PSI.",
         "input_expectations": [
             "Salmon root directory: read <input>/*/quant.sf and use sample subdirectory names as IDs. Also accepts transcript TPM CSV/TSV/TXT[.gz].",
             "Bundled events use human GRCh38 / GENCODE v44; the Salmon reference must match.",
@@ -243,7 +244,7 @@ COMMAND_PROFILES: Dict[str, Dict[str, Any]] = {
         ],
         "project_context_notes": [
             "The bundled downstream workflows usually write this to `02-tme/quantiseq_results.csv` or `05-tme/quantiseq_results.csv`.",
-            "Inside `tme_profile`, the orchestrator turns on `--arrays`, `--tumor`, and `--scale_mrna` unless the user explicitly overrides those behaviors.",
+            "`runall` and `tme_profile` enable `--tumor` and `--scale_mrna` by default. Add `--arrays` to enable array mode.",
             "The implementation supports solver choices such as `lsei`, `hampel`, `huber`, and `bisquare`, so `--method` changes more than just a cosmetic setting.",
             "This command returns a deconvolution matrix, making it a much cleaner clustering candidate than a huge all-signature score table when the user wants standard TME subtyping.",
         ],
@@ -626,9 +627,9 @@ COMMAND_PROFILES: Dict[str, Dict[str, Any]] = {
     },
     "tme_profile": {
         "summary": "Run the downstream TME workflow from an existing TPM-like matrix: signature scoring, six default TME methods, merged deconvolution, and LR_cal.",
-        "detailed_description": "This is the TPM-to-TME entrypoint. It does not quantify FASTQ files and it does not accept a runall output directory as its main input; it expects an existing genes-by-samples TPM-like expression matrix.",
+        "detailed_description": "This is the TPM-to-TME entrypoint. It does not quantify FASTQ files and it does not accept a runall output directory as its main input; it requires a linear gene-by-sample TPM matrix.",
         "input_expectations": [
-            "Input must be an expression matrix file, typically TPM-like, with genes as rows and samples as columns.",
+            "Input must contain linear gene TPM with genes as rows and samples as columns. Verify the generation record.",
             "This command is for downstream TME analysis only and is not the entrypoint for raw FASTQ data.",
         ],
         "outputs": [
@@ -646,7 +647,8 @@ COMMAND_PROFILES: Dict[str, Dict[str, Any]] = {
             "A standard `tme_profile` output tree contains `01-signatures/`, `02-tme/`, and `03-LR_cal/`.",
             "The default bundled TME branch includes `cibersort`, `IPS`, `estimate`, `mcpcounter`, `quantiseq`, and `epic`, plus a merged deconvolution table such as `deconvo_merged.csv`.",
             "This bundled workflow does not include BayesPrism, `tme_cluster`, or `nmf`; those are optional follow-up branches.",
-            "The orchestrator also applies method-specific defaults unless the user overrides them: `estimate --platform affymetrix`, `mcpcounter --features HUGO_symbols`, `quantiseq --arrays --tumor --scale_mrna`, and `epic --reference TRef`.",
+            "Method-specific defaults include `estimate --platform affymetrix`, `mcpcounter --features HUGO_symbols`, `quantiseq --tumor --scale_mrna`, and `epic --reference TRef`.",
+            "Use `--QN True` for CIBERSORT quantile normalization and `--arrays` for quanTIseq array mode. Both are off by default.",
             "Because the bundled workflow already writes concrete per-method files such as `cibersort_results.csv`, `quantiseq_results.csv`, and `deconvo_merged.csv`, those should be named explicitly when the agent recommends downstream reuse or clustering input candidates.",
         ],
     },
@@ -665,7 +667,7 @@ COMMAND_PROFILES: Dict[str, Dict[str, Any]] = {
             "You want IOBRpy to take you from raw reads to TPM, downstream TME analysis, and repertoire-related outputs in one pipeline.",
         ],
         "use_another_command_when": [
-            "Use tme_profile when you already have a TPM-like matrix and only need the downstream TME stage.",
+            "Use tme_profile when you already have a TPM-like matrix verified as linear gene TPM and only need the downstream TME stage.",
             "Use batch_salmon or batch_star_count when you only want the quantification/counting stage rather than the full pipeline.",
         ],
         "project_context_notes": [
@@ -683,7 +685,7 @@ COMMAND_PROFILES: Dict[str, Dict[str, Any]] = {
         "detailed_description": "BayesPrism is a standalone Bayesian deconvolution workflow. Unlike the default six-method bundle in tme_profile and runall, it writes its own dedicated output directory. IOBRpy can use its bundled BayesPrism reference setup by default; a custom single-cell reference is only needed when you intentionally want to override that built-in reference.",
         "input_expectations": [
             "Input is a bulk expression matrix with genes as rows and samples as columns.",
-            "The bulk matrix is usually a TPM-like matrix that is already ready for downstream analysis.",
+            "Check bulk counts against the reference gene space. Continuous TPM or logged matrices are inappropriate for count.matrix input.",
             "When you intentionally use a custom single-cell reference, the related cell-state, cell-type, and key arguments become important.",
         ],
         "outputs": [
@@ -691,7 +693,7 @@ COMMAND_PROFILES: Dict[str, Dict[str, Any]] = {
         ],
         "when_to_use": [
             "You specifically want Bayesian deconvolution rather than the default six-method downstream bundle.",
-            "You want to add an optional BayesPrism branch on top of an existing TPM-ready analysis state.",
+            "You want to add an optional BayesPrism branch with verified reference-compatible counts.",
             "You want to use the bundled reference by default or override it with a cohort-specific single-cell reference.",
         ],
         "use_another_command_when": [

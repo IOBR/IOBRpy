@@ -310,7 +310,7 @@ def mcpcounter_command(input_matrix: str, output: str, features: str):
               required=True, help='Deconvolution method')
 @_host.click.option('--threads', '-t', default=1, help='Thread count')
 @_host.click.option('--cibersort-perm', type=int, help='Number of permutations for CIBERSORT')
-@_host.click.option('--cibersort-qn/--no-cibersort-qn', default=True, help='Quantile normalization for CIBERSORT')
+@_host.click.option('--cibersort-qn/--no-cibersort-qn', default=False, help='Quantile normalization for CIBERSORT')
 @_host.click.option('--cibersort-absolute/--no-cibersort-absolute', default=False, help='Run CIBERSORT in absolute mode')
 @_host.click.option('--cibersort-abs-method', type=_host.click.Choice(['sig.score', 'no.sumto1']), help='Absolute scoring method for CIBERSORT')
 @_host.click.option('--estimate-platform', type=_host.click.Choice(['affymetrix', 'agilent', 'illumina']), help='Platform for ESTIMATE')
@@ -543,7 +543,7 @@ def combine_results(result_dir: str, output: str, methods: str, prefix: str):
 @_host.click.option('--output', '-o', type=_host.click.Path(), help='Output file')
 @_host.click.option('--threads', '-t', default=1, help='Thread count')
 @_host.click.option('--perm', type=int, help='Number of permutations')
-@_host.click.option('--qn/--no-qn', default=True, help='Quantile normalization')
+@_host.click.option('--qn/--no-qn', default=False, help='Quantile normalization')
 @_host.click.option('--absolute/--no-absolute', default=False, help='Run in absolute mode')
 @_host.click.option('--abs-method', type=_host.click.Choice(['sig.score', 'no.sumto1']), help='Absolute scoring method')
 def cibersort_cmd(input_matrix: str, output: str, threads: int, perm: int,

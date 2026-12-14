@@ -1,5 +1,5 @@
 import numpy as np
-from itertools import compress
+from concurrent.futures import ThreadPoolExecutor
 import pandas as pd
 import os
 
@@ -22,28 +22,44 @@ def norm_to_one(ref, pseudo_min):
     return phi
 
 
-def collapse(ref, labels):
+def collapse(ref, labels, n_cores=1):
+    if ref.shape[0] != len(labels):
+        raise ValueError("nrow(ref) and length(labels) do not match")
+    groups = {}
+    for row, label in enumerate(labels):
+        if label is not None:
+            groups.setdefault(label, []).append(row)
+    if any(label is None for label in labels):
+        print("Warning: NA found in the cell type/state labels. These cells will be excluded!")
 
-        assert ref.shape[0] == len(labels), "Error: nrow(ref) and length(labels) do not match!"
+    values = ref.to_numpy()
+    def group_sum(rows):
+        return values[rows].sum(axis=0)
 
-        non_na_idx = [x is not None for x in labels]
-        if non_na_idx.count(False) > 0:
-            print("Warning: NA found in the cell type/state labels. These cells will be excluded!")
-        labels = list(compress(labels, non_na_idx))
-        ref = ref.loc[non_na_idx, :]
+    if n_cores > 1 and len(groups) > 1:
+        with ThreadPoolExecutor(max_workers=min(n_cores, len(groups))) as pool:
+            sums = list(pool.map(group_sum, groups.values()))
+    else:
+        sums = [group_sum(rows) for rows in groups.values()]
+    return pd.DataFrame(sums, index=list(groups), columns=ref.columns)
 
-        labels_seen = set()
-        labels_uniq = [x for x in labels if not (x in labels_seen or labels_seen.add(x))]
 
-        ref_collapsed = pd.DataFrame()
-        for label_i in labels_uniq:
-            indices = [label_i == i for i in labels]
-            ref_label = ref.loc[indices].to_numpy()
-            ref_collapsed = pd.concat([ref_collapsed, pd.Series(np.sum(ref_label, axis=0)).to_frame().T], ignore_index=True)
-        ref_collapsed.index = labels_uniq
-        ref_collapsed.columns = ref.columns
+def expressed_cells(ref, n_cores):
+    """Count positive cells in bounded column blocks, preserving gene order."""
+    values = ref.to_numpy()
+    n_cells, n_genes = values.shape
+    if not n_genes:
+        return np.empty(0, dtype=np.intp)
+    width = max(1, min((n_genes + n_cores - 1) // n_cores, (4 << 20) // max(1, n_cells)))
+    starts = range(0, n_genes, width)
 
-        return ref_collapsed
+    def count(start):
+        return np.count_nonzero(values[:, start:start + width] > 0, axis=0)
+
+    if n_cores > 1 and len(starts) > 1:
+        with ThreadPoolExecutor(max_workers=min(n_cores, len(starts))) as pool:
+            return np.concatenate(list(pool.map(count, starts)))
+    return np.concatenate([count(start) for start in starts])
 
 
 def validate_input(input):
@@ -156,7 +172,7 @@ def assign_category(input_genes, species):
 
     return gene_group_matrix
 
-def cleanup_genes(input : pd.DataFrame, input_type, species, gene_group, exp_cells=1):
+def cleanup_genes(input : pd.DataFrame, input_type, species, gene_group, exp_cells=1, n_cores=1):
     
     assert species in ["hs", "mm"]
     a = ["other_Rb", "chrM", "chrX", "chrY", "Rb", "Mrp", "act", "hb", "MALAT1"]
@@ -178,7 +194,7 @@ def cleanup_genes(input : pd.DataFrame, input_type, species, gene_group, exp_cel
     input_filtered = input.loc[:, ~exclude_idx]
     
     if exp_cells > 0:
-        exclude_lowexp_idx = (input_filtered > 0).sum(axis=0) >= exp_cells
+        exclude_lowexp_idx = expressed_cells(input_filtered, n_cores) >= exp_cells
         print("A total of", (~exclude_lowexp_idx).sum(), "gene expressed in fewer than", exp_cells, "cells have been excluded")
         input_filtered = input_filtered.loc[:, exclude_lowexp_idx]
     else:
@@ -197,20 +213,18 @@ def select_gene_type(input : pd.DataFrame, gene_type):
     if sum(1 for gene in input_genes if gene[:3] == "ENS") > len(input_genes) * 0.8:
         print("EMSEMBLE IDs detected.")
         input_genes = [gene.split(".")[0] for gene in input_genes]
-        gene_list_7 = gene_list.iloc[:,7].tolist()
-        gene_match = [gene_list_7.index(x) for x in input_genes if x in gene_list_7]
-        gene_df = gene_list.iloc[gene_match, [7, 8]]
+        gene_id_column = 7
     else:
         print("Gene symbols detected.")
-        gene_list_4 = gene_list.iloc[:,4].tolist()
-        gene_match = [gene_list_4.index(x) for x in input_genes if x in gene_list_4]
-        gene_df = gene_list.iloc[gene_match, [4, 8]]
+        gene_id_column = 4
 
-    gene_df.columns = ["gene_name", "category"]
+    gene_df = gene_list[[gene_id_column, 8]].drop_duplicates(subset=gene_id_column)
+    category_by_gene = gene_df.set_index(gene_id_column)[8]
 
-    selected_gene_idx = gene_df["category"].isin(gene_type)
-    
+    # Keep one entry per input column so missing annotations are skipped in place.
+    categories = category_by_gene.reindex(input_genes).rename("category")
+    keep = categories.isin(gene_type)
+
     print("number of genes retained in each category: ")
-    print(gene_df.loc[selected_gene_idx, "category"].value_counts())
-    input_filtered = input.loc[:, selected_gene_idx.tolist()]
-    return input_filtered
+    print(categories[keep].value_counts())
+    return input.loc[:, keep.to_numpy()]

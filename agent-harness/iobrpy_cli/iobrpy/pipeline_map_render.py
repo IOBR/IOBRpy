@@ -19,6 +19,33 @@ from .pipeline_map_scan import (
 )
 
 _EXTERNAL_STATUS_CHECKLIST_ITEM_IDS = {"hla_typing_summary", "tcr_bcr_summary"}
+
+# Standalone skill assets carry the same table when no map is available.
+_DECISION_BOUNDARY_TABLE = """\
+| Decision point | What IOBRpy determines | What the user must assess | Key assumptions / contraindications | Default action |
+|---|---|---|---|---|
+| Project scan | Detected inputs, evidence paths, and pipeline stage | Intended goal and suitability of ambiguous inputs | File names and partial scans give limited evidence | Scan first, verify disputed items, and show the checklist. |
+| Workflow route | Candidate routes and their declared input types | FASTQ to Salmon or STAR, TPM to TME, HLA, repertoire, or PSI goal | TPM cannot supply raw reads. Batch HLA requires compatible BAM. | Explain any mismatch and confirm the route. |
+| Parameters and output paths | Supported flags, required inputs, and native output layout | Reference or index, resources, output destination, and reuse | Existing outputs can collide. References must match inputs. | Verify paths and get confirmation for missing choices or reuse. |
+| Execution and recovery | Logs, exit status, completion markers, and produced files | Whether to resume, reuse, or rerun | Markers can be stale and outputs can be partial | Execute the confirmed plan and verify the resulting files. |
+| Handoff to `iobrpy-result` | Available result files and native method details | Whether the results answer the question and what follow-up is wanted | Usable results require content and provenance evidence | Hand off verified results when requested or confirmed. |
+| Clustering and study design | Sample IDs and features recorded in the input or outputs | Cohort, units, replication, grouping, covariates, and feature scope | Ambiguous IDs, confounding, and sparse groups limit design | Review and confirm the design before fitting. |
+| Statistical comparison | Result values, scales, and method semantics | Contrasts, meaningful effects, and model assumptions | Dependence and multiple testing affect inference | Confirm the plan, then report effects, uncertainty, and robustness. |
+| Visualization | Available quantitative results and their units | Python or R, intended audience, and figure message | Figure scaling and selected features can affect interpretation | Confirm the backend for new figures and verify exports and source data. |
+| Biological interpretation | Native measures and documented method limits | Biological plausibility, novelty, and strength of the claim | Shared data and external context limit corroboration | Distinguish observations, hypotheses, and validation evidence. |"""
+_DECISION_BOUNDARY_TABLE_ZH = """\
+| 决策点 | IOBRpy 可确定的内容 | 用户须评估的内容 | 关键假设与不适用情形 | 默认操作 |
+|---|---|---|---|---|
+| 项目扫描 | 检测到的输入、证据路径和流程阶段 | 分析目标和存疑输入是否适用 | 文件名和局部扫描提供的证据有限 | 先扫描，核实存疑项并展示清单。 |
+| 流程选择 | 候选流程及其输入要求 | FASTQ 选 Salmon 或 STAR，TPM 做 TME，或选择 HLA、免疫组库或 PSI 分析 | TPM 无法提供原始读段，批量 HLA 分析需要兼容的 BAM | 说明不匹配之处并确认流程。 |
+| 参数和输出路径 | 支持的参数、必需输入和原生输出布局 | 参考或索引、计算资源、输出位置和复用选择 | 已有输出可能冲突，参考须与输入匹配 | 核实路径，请用户确认缺失的选择或是否复用。 |
+| 执行与恢复 | 日志、退出状态、完成标记和输出文件 | 继续、复用或重新运行 | 完成标记可能过期，输出可能不完整 | 执行已确认的方案并核验输出文件。 |
+| 转交 `iobrpy-result` | 可用的结果文件和原生方法详情 | 结果能否回答问题以及后续需求 | 需要核实结果内容和来源 | 按用户要求或经确认后转交已核验的结果。 |
+| 聚类与研究设计 | 输入或输出中记录的样本 ID 和特征 | 队列、独立单位、重复、分组、协变量和特征范围 | ID 不明确、混杂因素或组内样本过少会限制分析 | 拟合前复核并确认设计。 |
+| 统计比较 | 结果数值、尺度和方法含义 | 比较组、具有实际意义的效应和模型假设 | 观测值间的依赖和多重检验影响推断 | 确认方案后报告效应、不确定性和稳健性。 |
+| 可视化 | 可用的定量结果和单位 | 选择 Python 或 R、目标读者和图示重点 | 图形缩放与特征选择会影响解读 | 新绘图前确认绘图工具，核验导出文件和源数据。 |
+| 生物学解读 | 原生指标和已知方法局限 | 生物学合理性、新颖性和结论强度 | 共享数据和外部证据的适用性限制相互印证 | 区分观察结果、假设和验证证据。 |"""
+
 _BAYESPRISM_OPTIONAL_NOTE_EN = "optional standalone; not run by tme_profile/runall"
 _BAYESPRISM_OPTIONAL_NOTE_ZH = "独立可选，不由 tme_profile/runall 自动运行"
 
@@ -48,7 +75,7 @@ def _render_checklist_status_labels(status: str) -> Tuple[str, str]:
 
 def _render_result_source_labels(source_id: str) -> Tuple[str, str]:
     labels = {
-        "iobrpy_confirmed_results": ("IOBRpy-confirmed", "IOBRpy 已确认"),
+        "content_compatible_results": ("Content-compatible", "内容匹配"),
         "agent_inferred_existing_results": ("Existing results inferred", "已推断存在结果"),
         "external_tool_results": ("External-tool results", "外部工具结果"),
         "pending": ("Not yet confirmed", "尚未确认"),
@@ -839,6 +866,7 @@ def _format_map_command(
     *,
     quick: bool = False,
     focus_roots: Iterable[str] = (),
+    max_depth: Optional[int] = None,
     max_entries: Optional[int] = None,
 ) -> str:
     parts = ["iobrpy-cli", "map", "--path", path, "--json"]
@@ -846,6 +874,8 @@ def _format_map_command(
         parts.append("--quick")
     for focus_root in focus_roots:
         parts.extend(["--focus", focus_root])
+    if max_depth is not None:
+        parts.extend(["--max-depth", str(max_depth)])
     if max_entries is not None:
         parts.extend(["--max-entries", str(max_entries)])
     return " ".join(shlex.quote(part) for part in parts)
@@ -971,7 +1001,7 @@ def _stage_evidence_for_checklist_item(
             evidence.extend(hint_map.get(hint_id, {}).get("evidence", []))
     strict_iobrpy_only = item.get("id") in strict_iobrpy_investigation_item_ids
     bucket_counts = item.get("investigation_bucket_counts", {})
-    if not strict_iobrpy_only or bucket_counts.get("iobrpy_confirmed_results"):
+    if not strict_iobrpy_only or bucket_counts.get("content_compatible_results"):
         evidence.extend(item.get("investigation_sample_paths", []))
     filtered: List[str] = []
     for path in evidence:
@@ -1243,6 +1273,11 @@ def _terminal_stage_map(workflow_checklist: List[Dict[str, Any]], language: str 
     return "\n".join(lines)
 
 
+def _logged_tpm_candidate(value: str) -> bool:
+    path = Path(value.replace("\\", "/").lower())
+    return "log2" in path.name or path.parts[-2:] == ("03-tpm", "tpm_matrix.csv")
+
+
 def _enrich_workflow_checklist_payload(
     payload: Dict[str, Any],
     *,
@@ -1286,7 +1321,17 @@ def _enrich_workflow_checklist_payload(
         evidence_display_paths = [_absolute_display_path(base_path, item) for item in evidence_paths]
         missing_en, unresolved_en = _partial_missing_items(updated, _checklist_missing_items(updated, deconvolution_methods, language="en"), "en")
         missing_zh, unresolved_zh = _partial_missing_items(updated, _checklist_missing_items(updated, deconvolution_methods, language="zh"), "zh")
-        updated["requires_llm_review"] = status == "partial"
+        if updated.get("id") == "tpm_matrix_ready" and raw_evidence_paths and all(
+            _logged_tpm_candidate(path) for path in evidence_display_paths or raw_evidence_paths
+        ):
+            status = updated["status"] = "partial"
+            updated["text"] = "Only potentially logged expression was found. Verify scale before reuse."
+            updated["text_zh"] = "仅找到疑似已取对数的表达矩阵，复用前须核实尺度。"
+            missing_en, missing_zh = ["Verified linear gene TPM"], ["经核实的线性基因 TPM"]
+            unresolved_en = unresolved_zh = True
+            updated["linear_tpm_unverified"] = True
+        updated["requires_llm_review"] = status == "partial" or (bool(updated.get("checked")) and not evidence_paths)
+        updated["execution_provenance"] = "not_established_by_result_content"
         updated["missing_items_need_confirmation"] = unresolved_en or unresolved_zh
         wrapper_hint_en, wrapper_hint_zh = _checklist_wrapper_hint(updated.get("id", ""), function_detections)
 
@@ -1300,8 +1345,8 @@ def _enrich_workflow_checklist_payload(
             source_id = "external_tool_results"
         elif bucket_counts.get("agent_inferred_existing_results") and not strict_iobrpy_only:
             source_id = "agent_inferred_existing_results"
-        elif updated.get("checked"):
-            source_id = "iobrpy_confirmed_results"
+        elif updated.get("checked") and evidence_paths:
+            source_id = "content_compatible_results"
 
         status_label, status_label_zh = _render_checklist_status_labels(status)
         source_label, source_label_zh = _render_result_source_labels(source_id)
@@ -1382,6 +1427,8 @@ def _enrich_workflow_checklist_payload(
     payload["workflow_checklist_lines_zh"] = _render_checklist_lines(updated_items, language="zh")
     payload["workflow_checklist_table"] = _render_checklist_table(updated_items, language="en")
     payload["workflow_checklist_table_zh"] = _render_checklist_table(updated_items, language="zh")
+    payload["decision_boundary_table"] = _DECISION_BOUNDARY_TABLE
+    payload["decision_boundary_table_zh"] = _DECISION_BOUNDARY_TABLE_ZH
     payload["workflow_checklist_report"] = "\n".join([payload["workflow_checklist_title"], *payload["workflow_checklist_lines"]])
     payload["workflow_checklist_report_zh"] = "\n".join([payload["workflow_checklist_title_zh"], *payload["workflow_checklist_lines_zh"]])
     payload["default_user_facing_checklist"] = payload["workflow_checklist_table"]
@@ -1401,134 +1448,81 @@ def _suggest_scan_retry_limits(max_depth: int, max_entries: int) -> Dict[str, in
 
 
 def _scan_limit_messages(path: Path, scan: Dict[str, Any]) -> Dict[str, Any]:
-    return _scan_limit_messages_impl(path, scan)
-    warning_bits: List[str] = []
-    warning_bits_zh: List[str] = []
+    warnings: List[str] = []
+    warnings_zh: List[str] = []
+    notes: List[str] = []
+    notes_zh: List[str] = []
+    if scan.get("entry_limit_hit"):
+        limit = scan.get("max_entries")
+        warnings.append(f"The scan hit the max_entries limit ({limit}). Results may be incomplete.")
+        warnings_zh.append(f"扫描已达到 max_entries 上限（{limit}），识别结果可能不完整。")
+    elif scan.get("backlog_limit_hit"):
+        warnings.append("The scan filled its entry backlog. Results may be incomplete.")
+        warnings_zh.append("扫描候选列表已满，识别结果可能不完整。")
 
-    if scan.get("truncated"):
-        warning_bits.append(
-            f"The directory scan hit the max_entries limit ({scan.get('max_entries')}), so detections may be incomplete."
+    depth_limited = scan.get("depth_limited_dir_count", 0)
+    if depth_limited:
+        depth = scan.get("max_depth")
+        warnings.append(f"The scan stopped at max_depth={depth} before entering {depth_limited} subdirectories.")
+        warnings_zh.append(f"扫描已达到 max_depth={depth}，有 {depth_limited} 个子目录未进入。")
+
+    # Increasing depth or entry limits cannot fix permission failures.
+    retry_relevant = bool(warnings)
+    unreadable = scan.get("unreadable_dir_count", 0)
+    if unreadable:
+        warnings.append(f"Could not read {unreadable} directories. Their contents are unknown.")
+        warnings_zh.append(f"有 {unreadable} 个目录无法读取，不能判断其中是否存在结果。")
+    unprobed = scan.get("unprobed_dir_count", 0)
+    parents = scan.get("stage_parent_count", 0)
+    if parents > 1:
+        notes.append(
+            f"Verified outputs occur under {parents} different stage parents. "
+            "Check each project separately before treating checklist items as one workflow."
         )
-        warning_bits_zh.append(
-            f"目录扫描触发了 max_entries 上限（{scan.get('max_entries')}），因此结果识别可能不完整。"
-        )
+        notes_zh.append(f"在 {parents} 个不同的父目录下识别到分步结果。请按项目核对，避免把整份清单视为同一次运行。")
+    if unprobed:
+        notes.append(f"Focus or sampling limits left {unprobed} branches uninspected. Use --focus to inspect a branch.")
+        notes_zh.append(f"受聚焦范围或抽样上限影响，尚有 {unprobed} 个分支未检查。可用 --focus 指定分支。")
+    if scan.get("discovery_dir_count") or scan.get("bulk_discovery_dir_count"):
+        notes.append("Additional branches were probed for results outside the main scan and bulk sample.")
+        notes_zh.append("已对主要扫描范围和批量抽样之外的分支补查结果文件。")
+    if scan.get("quick_skipped_generic_dir_count"):
+        notes.append("The planning scan skipped some subdirectories. Missing results are uncertain.")
+        notes_zh.append("预扫描跳过了部分子目录，尚不能排除其中存在结果。")
 
-    depth_limited_dir_count = scan.get("depth_limited_dir_count", 0)
-    if depth_limited_dir_count:
-        warning_bits.append(
-            f"The scan also stopped descending into {depth_limited_dir_count} subdirectories after reaching max_depth={scan.get('max_depth')}."
-        )
-        warning_bits_zh.append(
-            f"扫描在达到 max_depth={scan.get('max_depth')} 后，还停止继续向下进入 {depth_limited_dir_count} 个子目录。"
-        )
-
-    if not warning_bits:
-        return {
-            "scan_retry_recommended": False,
-        }
-
-    retry_limits = _suggest_scan_retry_limits(scan.get("max_depth", 0), scan.get("max_entries", 0))
-    retry_command_parts = ["iobrpy-cli", "map", "--path", str(path), "--json"]
-    for focus_root in scan.get("explicit_focus_roots", []):
-        retry_command_parts.extend(["--focus", focus_root])
-    retry_command_parts.extend(
-        [
-            "--max-depth",
-            str(retry_limits["max_depth"]),
-            "--max-entries",
-            str(retry_limits["max_entries"]),
-        ]
-    )
-    retry_command = " ".join(retry_command_parts)
-
-    return {
-        "scan_retry_recommended": True,
-        "scan_retry_limits": retry_limits,
-        "scan_warning": " ".join(warning_bits),
-        "scan_warning_zh": "".join(warning_bits_zh),
-        "scan_retry_command": retry_command,
-        "scan_retry_command_zh": retry_command,
-    }
-
-
-def _scan_limit_messages_impl(path: Path, scan: Dict[str, Any]) -> Dict[str, Any]:
-    warning_bits: List[str] = []
-    note_bits: List[str] = []
-    retry_relevant = False
-    entry_limit_hit = bool(scan.get("entry_limit_hit"))
-    backlog_limit_hit = bool(scan.get("backlog_limit_hit"))
-    entry_limit_enabled = bool(scan.get("entry_limit_enabled", True))
-
-    if entry_limit_hit:
-        warning_bits.append(
-            f"The directory scan hit the max_entries limit ({scan.get('max_entries')}), so detections may be incomplete."
-        )
-        retry_relevant = True
-    elif backlog_limit_hit:
-        warning_bits.append(
-            "The directory scan filled its internal entry backlog while walking this path, so detections may still be incomplete."
-        )
-        retry_relevant = True
-
-    depth_limited_dir_count = scan.get("depth_limited_dir_count", 0)
-    if depth_limited_dir_count:
-        warning_bits.append(
-            f"The scan also stopped descending into {depth_limited_dir_count} subdirectories after reaching max_depth={scan.get('max_depth')}."
-        )
-        retry_relevant = True
-
-    if scan.get("full_skipped_generic_dir_count") and scan.get("focus_roots"):
-        note_bits.append(
-            "The deep scan intentionally kept non-focus generic branches shallow while inspecting the selected focus roots more thoroughly."
-        )
-    elif scan.get("quick_skipped_generic_dir_count"):
-        note_bits.append(
-            "Quick scan intentionally skipped some generic subdirectories to stay fast, so missing results should be interpreted cautiously."
-        )
-
-    if not warning_bits:
-        payload = {
-            "scan_retry_recommended": False,
-        }
-        if note_bits:
-            payload["scan_note"] = " ".join(note_bits)
-            payload["scan_note_zh"] = " ".join(note_bits)
+    payload: Dict[str, Any] = {"scan_retry_recommended": retry_relevant}
+    if notes:
+        payload.update(scan_note=" ".join(notes), scan_note_zh=" ".join(notes_zh))
+    if not warnings:
         return payload
 
-    retry_limits = _suggest_scan_retry_limits(scan.get("max_depth", 0), scan.get("max_entries", 0))
-    retry_command_parts = ["iobrpy-cli", "map", "--path", str(path), "--json"]
-    for focus_root in scan.get("explicit_focus_roots", []):
-        retry_command_parts.extend(["--focus", focus_root])
+    retry_limits = {}
+    retry_command = None
     if retry_relevant:
-        retry_command_parts.extend(
-            [
-                "--max-depth",
-                str(retry_limits["max_depth"]),
-                "--max-entries",
-                str(retry_limits["max_entries"]),
-            ]
+        retry_limits = _suggest_scan_retry_limits(scan.get("max_depth", 0), scan.get("max_entries", 0))
+        retry_command = _format_map_command(
+            str(path), focus_roots=scan.get("explicit_focus_roots", []),
+            max_depth=retry_limits["max_depth"], max_entries=retry_limits["max_entries"],
         )
-        retry_command = " ".join(retry_command_parts)
-    else:
-        retry_command = None
 
-    payload = {
-        "scan_retry_recommended": retry_relevant,
-        "scan_retry_limits": retry_limits if retry_relevant else {},
-        "scan_warning": " ".join(warning_bits),
-        "scan_warning_zh": " ".join(warning_bits),
+    payload.update({
+        "scan_retry_limits": retry_limits,
+        "scan_warning": " ".join(warnings),
+        "scan_warning_zh": " ".join(warnings_zh),
         "scan_retry_command": retry_command,
         "scan_retry_command_zh": retry_command,
-        "scan_unbounded_entries": not entry_limit_enabled,
-    }
-    if note_bits:
-        payload["scan_note"] = " ".join(note_bits)
-        payload["scan_note_zh"] = " ".join(note_bits)
+        "scan_unbounded_entries": not scan.get("entry_limit_enabled", True),
+    })
     return payload
 
 
 def _agent_rendering_hints_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
-    partial_rows = any(item.get("status") == "partial" for item in payload.get("workflow_checklist", []))
+    scan = payload.get("scan", {})
+    partial_rows = bool(
+        any(item.get("requires_llm_review") or item.get("status") == "partial" for item in payload.get("workflow_checklist", []))
+        or scan.get("truncated") or scan.get("unprobed_dir_count") or scan.get("unreadable_dir_count")
+        or scan.get("stage_parent_count", 0) > 1
+    )
     auto_retry_performed = bool(payload.get("auto_scan_retry_performed"))
     scan_retry_command = payload.get("scan_retry_command")
     manual_scan_retry_not_recommended = bool(payload.get("manual_scan_retry_not_recommended"))
@@ -1591,6 +1585,7 @@ def _agent_rendering_hints_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         "never_lower_limits_on_manual_retry": True,
         "preferred_checklist_table_field": "workflow_checklist_table",
         "preferred_checklist_table_field_zh": "workflow_checklist_table_zh",
+        "render_decision_boundary_table_immediately_after_checklist": True,
         "preferred_checklist_report_field": "workflow_checklist_report",
         "preferred_checklist_report_field_zh": "workflow_checklist_report_zh",
         "preferred_checklist_lines_field": "workflow_checklist_lines",
@@ -1611,7 +1606,7 @@ def _agent_rendering_hints_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         ],
         "use_compact_default_user_facing_checklist_when_present": True,
         "prefer_prebuilt_checklist_table": True,
-        "checklist_table_is_authoritative": True,
+        "checklist_table_is_authoritative": not partial_rows,
         "reuse_prebuilt_checklist_table_verbatim": not partial_rows,
         "do_not_replace_prebuilt_table_with_custom_summary_table": True,
         "keep_prebuilt_table_layout_even_for_tall_rows": True,
@@ -1655,7 +1650,7 @@ def _agent_rendering_hints_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         "parameter_source_of_truth": "src/iobrpy/RAG_MCP/iobrpy_required_params.json",
         "do_not_drop_pending_rows_or_missing_columns": True,
         "prefer_prebuilt_checklist_report": True,
-        "checklist_lines_are_authoritative": True,
+        "checklist_lines_are_authoritative": not partial_rows,
         "do_not_shell_parse_mcp_tool_results": True,
         "do_not_read_client_tool_result_files_for_rendering": True,
         "do_not_request_user_approval_for_json_extraction_commands": True,

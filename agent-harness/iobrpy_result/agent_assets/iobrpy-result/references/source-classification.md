@@ -9,9 +9,9 @@ Use exactly these reasoning classes:
 
 | Source class | Admission rule | Allowed use |
 |---|---|---|
-| `iobrpy_confirmed` | Native method-specific content is verified, normally represented by `confirmed_by_content` and `result_source_id=iobrpy_confirmed_results` | Interpret and plot as an IOBRpy result |
+| `iobrpy_confirmed` | Verified method-specific content plus an independent run log, manifest or observed execution linking this file and sample set to IOBRpy | Interpret and plot as an IOBRpy result |
 | `iobrpy_likely` | Name/layout suggests IOBRpy but method-specific content or companions are incomplete; normally `likely_iobrpy_result` | Inspect further; label as likely, never confirmed |
-| `compatible_reusable` | Generic content could be reused by an IOBRpy function but native execution is unproven; normally `reusable_result` | Treat as compatible existing data, not IOBRpy-produced output |
+| `compatible_reusable` | Compatible schema including `confirmed_by_content` or `content_compatible_results` without verified execution | Treat as compatible existing data, not IOBRpy-produced output |
 | `external_result` | Content, tool markers, or investigation evidence indicates a non-IOBRpy tool; normally `external_analysis_hints` or `external_tool_results` | Interpret separately when relevant; never claim native equivalence |
 | `metadata_or_auxiliary` | Phenotype, clinical annotation, sample sheet, script, log, figure, checksum, or documentation | Use only for its declared supporting role |
 | `unknown_or_ambiguous` | Evidence is insufficient or conflicting | Exclude from IOBRpy-specific claims and plots until resolved |
@@ -27,7 +27,7 @@ Resolve conflicts from strongest to weakest:
 4. Standard IOBRpy directory layout combined with compatible content.
 5. Filename keywords, directory names, or broad biological vocabulary.
 
-Levels 4 and 5 alone never establish confirmed native provenance. If a filename claims one
+Require both content and linked execution evidence for native provenance. Neither a matched schema nor a marker alone suffices. If a filename claims one
 method but the content signature indicates another tool or an incompatible schema, classify
 the file as `external_result` or `unknown_or_ambiguous`, and record the conflict.
 
@@ -46,11 +46,11 @@ For a directory request, first consume:
 - `agent_fallback.recommended`;
 - `existing_result_investigation`, when present.
 
-Use `matched_by_content` as the primary native evidence path list. Do not replace it with
+Use `matched_by_content` to identify candidate paths. Check `execution_provenance` independently. Do not replace it with
 all files from the same directory. A sibling file is not automatically part of the same
 method.
 
-When the initial map reports mixed, likely, reusable, external, or fallback evidence, run:
+Only for unresolved mixed evidence without an existing investigation or exhausted retry, consider:
 
 ```text
 iobrpy-cli map --path <path> --json --investigate-existing
@@ -97,7 +97,7 @@ Rules:
 ## Common Collision Cases
 
 - A generic `signature_scores.tsv` beside `calculate_sig_score.csv`: only the latter is
-  native when its content signature is verified; the generic file remains external or
+  native when both content and linked execution are verified. The generic file remains external or
   ambiguous.
 - A CellChat/CellPhoneDB-style communication table beside `lr_cal.csv`: it is an external
   communication result, not an `LR_cal` output.

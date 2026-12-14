@@ -37,7 +37,7 @@ _STAGE_TO_NODE = {
 
 _NON_IMPLIED_STAGE_IDS = {"raw_fastq", "fastq_qc", "salmon_quant"}
 
-_WEAK_STAGE_REQUIRES_CONTENT = {"trust4"}
+_WEAK_STAGE_REQUIRES_CONTENT = {"trust4", "tpm_matrix", "prepare_salmon", "count2tpm"}
 
 _NEXT_COMMANDS = {
     "fastq_qc": "iobrpy fastq_qc --path1_fastq <path_fastq_dir> --path2_fastp <path_qc_outdir> --num_threads <num_threads> --batch_size <batch_size>",
@@ -220,6 +220,9 @@ _FUNCTION_STATUS_ORDER = {
 }
 
 _STRICT_IOBRPY_STAGE_IDS = {
+    "tpm_matrix",
+    "prepare_salmon",
+    "count2tpm",
     "suppa_event_psi",
     "suppa_isoform_psi",
     "signature_scoring",
@@ -304,6 +307,7 @@ _FUNCTION_DETECTION_SPECS: List[Dict[str, Any]] = [
         "label": "prepare_salmon",
         "policy": "iobrpy",
         "stage_ids": ["prepare_salmon", "tpm_matrix"],
+        "require_content_match": True,
         "patterns": [
             "prepare_salmon.csv",
             "03-tpm/prepare_salmon.csv",
@@ -352,6 +356,7 @@ _FUNCTION_DETECTION_SPECS: List[Dict[str, Any]] = [
         "label": "count2tpm",
         "policy": "iobrpy",
         "stage_ids": ["count2tpm", "tpm_matrix"],
+        "require_content_match": True,
         "patterns": ["count2tpm.csv", "03-tpm/count2tpm.csv", "*count2tpm*.csv", "*count2tpm*.tsv"],
         "content_checker": "expression_matrix",
         "content_path_keywords": ["count2tpm"],
@@ -1067,11 +1072,11 @@ _WORKFLOW_CHECKLIST_GROUPS: List[Dict[str, Any]] = [
 
 _AGENT_FALLBACK_RESULT_BUCKETS: List[Dict[str, str]] = [
     {
-        "id": "iobrpy_confirmed_results",
-        "label": "IOBRpy-confirmed results",
-        "label_zh": "IOBRpy 已确认结果",
-        "definition": "Use only map-confirmed native results here, such as content_verified_functions, content_verified_stages, and checklist sections that have direct IOBRpy evidence.",
-        "definition_zh": "这一类只放 map 已确认的 IOBRpy 原生结果，例如 content_verified_functions、content_verified_stages，以及具有直接 IOBRpy 证据的 checklist 已完成部分。",
+        "id": "content_compatible_results",
+        "label": "Content-compatible results",
+        "label_zh": "内容匹配的结果",
+        "definition": "Matching file or structure evidence only. Verify the producer with a linked command log or manifest before attribution.",
+        "definition_zh": "仅表示文件或结构匹配。需用关联运行日志或清单独立核实生成工具。",
     },
     {
         "id": "agent_inferred_existing_results",

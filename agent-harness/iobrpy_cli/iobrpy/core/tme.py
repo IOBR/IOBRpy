@@ -174,6 +174,7 @@ class TMEAnalyzer:
             cmd.extend(["--reference", kwargs.get("reference", "TRef")])
 
         elif method == DeconvolutionMethod.BAYESPRISM:
+            cmd.extend(["--threads", str(threads)])
             if "sc_dat" in kwargs:
                 cmd.extend(["--sc_dat", str(kwargs["sc_dat"])])
             if "cell_state_labels" in kwargs:

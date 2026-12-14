@@ -10,6 +10,7 @@ tme_profile.py — Signature scoring + immune deconvolution + LR_cal from a TPM 
 from __future__ import annotations
 import argparse, shlex, subprocess, sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Dict, List, Optional, Tuple
 
 try:
@@ -63,7 +64,7 @@ def _parse_named_blocks(tokens: List[str]) -> Dict[str, List[str]]:
         if cur is not None:
             nt = _normalize_flag_token(tok)
             blocks[cur].append(nt)
-            expect_val = nt.startswith("--")
+            expect_val = nt.startswith("--") and nt not in {"--arrays", "--tumor", "--scale_mrna"}
         else:
             expect_val = False
     return blocks
@@ -156,7 +157,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         prog="iobrpy tme_profile",
         description="Compute signature scores, immune infiltration, and LR interactions from a TPM matrix."
     )
-    p.add_argument("-i", "--input", required=True, help="TPM matrix (genes x samples). CSV/TSV supported.")
+    p.add_argument("-i", "--input", required=True, help="Linear TPM matrix (genes x samples). CSV/TSV supported.")
     p.add_argument("-o", "--output", required=True, help="Output directory.")
     p.add_argument("--threads", type=int, default=1, help="Threads for ssGSEA and CIBERSORT (default: 1).")
     ns, unknown = p.parse_known_args(argv)
@@ -217,32 +218,31 @@ def main(argv: Optional[List[str]] = None) -> None:
     rc = _run(cmd);  assert rc == 0, sys.exit(rc)
     produced.append(out_file)
 
-    # ESTIMATE (default platform unless user sets)
-    out_file = d_tme / "estimate_results.csv"
-    est_user = buckets.get("estimate") or []
-    cmd = ["iobrpy", "estimate", "--input", str(in_path), "--output", str(out_file)]
-    if not any(a.startswith("--platform") for a in est_user):
-        cmd += ["--platform", "affymetrix"]
-    _append(cmd, buckets, "estimate")
-    rc = _run(cmd);  assert rc == 0, sys.exit(rc)
-    produced.append(out_file)
+    # Match runall's log2(TPM + 1) input for ESTIMATE and MCP-counter.
+    with TemporaryDirectory(dir=d_tme, prefix=".log2_") as tmp:
+        log_tpm = Path(tmp) / "log2_tpm.csv"
+        rc = _run(["iobrpy", "log2_eset", "--input", str(in_path), "--output", str(log_tpm)])
+        if rc != 0:
+            sys.exit(rc)
 
-    # MCPcounter (default features unless user sets)
-    out_file = d_tme / "mcpcounter_results.csv"
-    mcp_user = buckets.get("mcpcounter") or []
-    cmd = ["iobrpy", "mcpcounter", "--input", str(in_path), "--output", str(out_file)]
-    if not any(a.startswith("--features") for a in mcp_user):
-        cmd += ["--features", "HUGO_symbols"]
-    _append(cmd, buckets, "mcpcounter")
-    rc = _run(cmd);  assert rc == 0, sys.exit(rc)
-    produced.append(out_file)
+        for method, flag, default in (
+            ("estimate", "--platform", "affymetrix"),
+            ("mcpcounter", "--features", "HUGO_symbols"),
+        ):
+            out_file = d_tme / f"{method}_results.csv"
+            cmd = ["iobrpy", method, "--input", str(log_tpm), "--output", str(out_file)]
+            if not any(a.startswith(flag) for a in buckets.get(method, [])):
+                cmd += [flag, default]
+            _append(cmd, buckets, method)
+            rc = _run(cmd)
+            if rc != 0:
+                sys.exit(rc)
+            produced.append(out_file)
 
-    # quanTIseq (enable arrays/tumor/scale_mrna unless user set)
+    # quanTIseq (array mode is opt-in)
     out_file = d_tme / "quantiseq_results.csv"
     q_user = buckets.get("quantiseq") or []
     cmd = ["iobrpy", "quantiseq", "--input", str(in_path), "--output", str(out_file)]
-    if not any(a == "--arrays" for a in q_user):
-        cmd.append("--arrays")
     if not any(a == "--tumor" for a in q_user):
         cmd.append("--tumor")
     if not any(a.startswith("--scale_mrna") for a in q_user) and not any(a.startswith("--mRNAscale") for a in q_user):

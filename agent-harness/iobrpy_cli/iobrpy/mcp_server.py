@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from iobrpy_cli.iobrpy import __version__
+from iobrpy_cli.iobrpy.workflow_inputs import _detect_input_summary, recommend_for_summary
 from iobrpy_cli.iobrpy.command_profiles import COMMAND_PROFILES
 from iobrpy_cli.iobrpy.pipeline_map import map_pipeline_path
 
@@ -1238,111 +1239,6 @@ def _build_cli_argv(command_name: str, arguments: Dict[str, Any]) -> List[str]:
     return argv
 
 
-def _normalize_suffixes(path: Path) -> List[str]:
-    return [suffix.lower() for suffix in path.suffixes]
-
-
-def _is_fastq_file(path: Path) -> bool:
-    suffixes = _normalize_suffixes(path)
-    if suffixes[-2:] in ([".fastq", ".gz"], [".fq", ".gz"]):
-        return True
-    if suffixes[-1:] in ([".fastq"], [".fq"]):
-        return True
-    return False
-
-
-def _is_bam_like(path: Path) -> bool:
-    return path.suffix.lower() in {".bam", ".cram"}
-
-
-def _looks_like_matrix_file(path: Path) -> bool:
-    return path.suffix.lower() in {".csv", ".tsv", ".txt", ".gz"}
-
-
-def _summarize_fastq_dir(path: Path) -> Dict[str, Any]:
-    fastq_files = sorted(p for p in path.iterdir() if p.is_file() and _is_fastq_file(p))
-    r1_files = [
-        p for p in fastq_files
-        if any(tag in p.name for tag in ("_R1", "_1.", "_1_", ".R1.", ".1.fastq", ".1.fq"))
-    ]
-    r2_files = [
-        p for p in fastq_files
-        if any(tag in p.name for tag in ("_R2", "_2.", "_2_", ".R2.", ".2.fastq", ".2.fq"))
-    ]
-    return {
-        "kind": "fastq_directory",
-        "fastq_count": len(fastq_files),
-        "r1_count": len(r1_files),
-        "r2_count": len(r2_files),
-        "paired": bool(r1_files and len(r1_files) == len(r2_files)),
-        "examples": [p.name for p in fastq_files[:5]],
-    }
-
-
-def _summarize_bam_dir(path: Path) -> Dict[str, Any]:
-    bam_files = sorted(p for p in path.iterdir() if p.is_file() and _is_bam_like(p))
-    return {
-        "kind": "bam_directory",
-        "bam_count": len(bam_files),
-        "examples": [p.name for p in bam_files[:5]],
-    }
-
-
-def _summarize_matrix_file(path: Path) -> Dict[str, Any]:
-    summary: Dict[str, Any] = {
-        "kind": "expression_matrix_file",
-        "path": str(path),
-        "size_bytes": path.stat().st_size,
-    }
-    try:
-        import pandas as pd
-
-        read_kwargs: Dict[str, Any] = {"nrows": 5}
-        lower_name = path.name.lower()
-        if lower_name.endswith(".csv"):
-            read_kwargs["sep"] = ","
-        elif lower_name.endswith((".tsv", ".txt", ".tsv.gz", ".txt.gz")):
-            read_kwargs["sep"] = "\t"
-        else:
-            read_kwargs["sep"] = None
-            read_kwargs["engine"] = "python"
-        preview = pd.read_csv(path, **read_kwargs)
-        summary["columns"] = list(preview.columns[:8])
-        summary["preview_rows"] = int(preview.shape[0])
-    except Exception as exc:
-        summary["preview_error"] = str(exc)
-    return summary
-
-
-def _detect_input_summary(path: Path) -> Dict[str, Any]:
-    if not path.exists():
-        return {"kind": "missing", "path": str(path)}
-
-    if path.is_dir():
-        fastq_summary = _summarize_fastq_dir(path)
-        if fastq_summary["fastq_count"] > 0:
-            return fastq_summary
-
-        bam_summary = _summarize_bam_dir(path)
-        if bam_summary["bam_count"] > 0:
-            return bam_summary
-
-        return {
-            "kind": "directory",
-            "entry_count": len(list(path.iterdir())),
-            "path": str(path),
-        }
-
-    if path.is_file() and _looks_like_matrix_file(path):
-        return _summarize_matrix_file(path)
-
-    return {
-        "kind": "file",
-        "path": str(path),
-        "size_bytes": path.stat().st_size if path.exists() else None,
-    }
-
-
 def _safe_command_metadata_lookup(command_name: str) -> Dict[str, Any]:
     try:
         return get_command_metadata(command_name)
@@ -1383,112 +1279,10 @@ def _native_command_summary_payload() -> List[Dict[str, Any]]:
     return summaries
 
 
-def _recommend_for_summary(summary: Dict[str, Any], task: str) -> Dict[str, Any]:
-    task_text = (task or "").lower()
-    kind = summary.get("kind")
-
-    if kind == "fastq_directory":
-        meta = _safe_command_metadata_lookup("runall")
-        known = {"fastq"}
-        missing = [
-            name for name in meta.get("required_parameter_names", [])
-            if name not in known
-        ]
-        if "star" in task_text:
-            mode = "star"
-        elif "salmon" in task_text:
-            mode = "salmon"
-        else:
-            mode = None
-        if mode and "mode" in missing:
-            missing.remove("mode")
-        return {
-            "recommended_command": "runall",
-            "why": (
-                "Detected a FASTQ directory. According to RAG_MCP/iobrpy_required_params.json, "
-                "`runall` is the workflow entrypoint for this kind of input."
-            ),
-            "suggested_cli": "iobrpy runall --fastq <path_fastq_dir> --outdir <path_output_dir> --mode <salmon|star> --index <path_salmon_index|path_star_index> --threads <threads> --batch_size <batch_size> --project <project_name>",
-            "suggested_harness_cli": "iobrpy-cli runall --fastq <path_fastq_dir> --outdir <path_output_dir> --mode <salmon|star> --index <path_salmon_index|path_star_index> --threads <threads> --batch_size <batch_size> --project <project_name>",
-            "assumptions": [f"Detected {summary.get('fastq_count', 0)} FASTQ files"],
-            "missing_parameters": missing,
-            "confirm_parameters": meta.get("confirm_parameters", []),
-            "important_optional_parameters": meta.get("important_optional_parameters", []),
-            "confirmation_guidance": (
-                "Confirm the parameters listed in recommendation.confirm_parameters. The command surface "
-                "is intentionally constrained to RAG_MCP/iobrpy_required_params.json."
-            ),
-            "notes": [
-                "The FASTQ path itself is already known from the detected input.",
-            ],
-        }
-
-    if kind == "expression_matrix_file":
-        meta = _safe_command_metadata_lookup("tme_profile")
-        return {
-            "recommended_command": "tme_profile",
-            "why": (
-                "Detected an expression matrix file. According to RAG_MCP/iobrpy_required_params.json, "
-                "`tme_profile` is the matching workflow for an existing expression matrix."
-            ),
-            "suggested_cli": "iobrpy tme_profile --input <path_tpm_matrix> --output <path_tme_profile_outdir> --threads <threads>",
-            "suggested_harness_cli": "iobrpy-cli tme_profile --input <path_tpm_matrix> --output <path_tme_profile_outdir> --threads <threads>",
-            "assumptions": ["The matrix is genes x samples and TPM-like."],
-            "missing_parameters": [
-                name for name in meta.get("required_parameter_names", [])
-                if name not in {"input"}
-            ],
-            "confirm_parameters": meta.get("confirm_parameters", []),
-            "important_optional_parameters": meta.get("important_optional_parameters", []),
-            "confirmation_guidance": (
-                "Use the JSON-defined parameter set only. For tme_profile, the matrix path is already known from the detected input."
-            ),
-            "notes": [
-                "If the matrix is counts instead of TPM-like values, use count2tpm first.",
-            ],
-        }
-
-    if kind == "bam_directory":
-        meta = _safe_command_metadata_lookup("hla_typing")
-        return {
-            "recommended_command": "hla_typing",
-            "why": (
-                "Detected BAM/CRAM files. According to RAG_MCP/iobrpy_required_params.json, "
-                "`hla_typing` is the batch BAM-directory workflow for this input."
-            ),
-            "suggested_cli": "iobrpy hla_typing -b <path_bam_dir> -r <hg19|hg38> -o <path_hla_outdir> -j <threads>",
-            "suggested_harness_cli": "iobrpy-cli hla_typing -b <path_bam_dir> -r <hg19|hg38> -o <path_hla_outdir> -j <threads>",
-            "assumptions": [f"Detected {summary.get('bam_count', 0)} BAM/CRAM files"],
-            "missing_parameters": [
-                name for name in meta.get("required_parameter_names", [])
-                if name not in {"bam_dir"}
-            ],
-            "confirm_parameters": meta.get("confirm_parameters", []),
-            "important_optional_parameters": meta.get("important_optional_parameters", []),
-            "confirmation_guidance": (
-                "Use only the parameters declared in RAG_MCP/iobrpy_required_params.json for hla_typing."
-            ),
-            "notes": [
-                "If the user wants repertoire analysis instead, trust4 may be the right command.",
-            ],
-        }
-
-    return {
-        "recommended_command": None,
-        "why": "The input could not be classified confidently.",
-        "suggested_cli": "iobrpy-cli commands --json",
-        "suggested_harness_cli": "iobrpy-cli commands --json",
-        "assumptions": [],
-        "missing_parameters": [],
-        "confirm_parameters": [],
-        "important_optional_parameters": [],
-        "confirmation_guidance": (
-            "Classify the input more precisely before deciding which parameters need confirmation."
-        ),
-        "notes": [
-            "Inspect the path with doctor_environment, map_path, or list_native_commands.",
-        ],
-    }
+def _recommend_for_summary(
+    summary: Dict[str, Any], task: str, pipeline_map: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    return recommend_for_summary(summary, task, _safe_command_metadata_lookup, pipeline_map)
 
 
 def _console_script_names() -> List[str]:
@@ -1664,7 +1458,7 @@ def _call_recommend_workflow_tool(arguments: Dict[str, Any]) -> Dict[str, Any]:
         else (_detect_input_summary(Path(path)) if path else {"kind": "unspecified", "path": None})
     )
     pipeline_map = pipeline_map_override if isinstance(pipeline_map_override, dict) else None
-    recommendation = _recommend_for_summary(detected, task)
+    recommendation = _recommend_for_summary(detected, task, pipeline_map)
     payload = {
         "success": True,
         "entrypoint": "iobrpy-cli-mcp",
@@ -1700,7 +1494,7 @@ def _call_doctor_environment_tool(arguments: Dict[str, Any]) -> Dict[str, Any]:
     version_info = _workflow_version_info(external)
     detected = detected_override if isinstance(detected_override, dict) else (_detect_input_summary(Path(path)) if path else None)
     pipeline_map = pipeline_map_override if isinstance(pipeline_map_override, dict) else None
-    recommendation = _recommend_for_summary(detected, task) if detected else None
+    recommendation = _recommend_for_summary(detected, task, pipeline_map) if detected else None
     payload = {
         "success": True,
         "entrypoint": "iobrpy-cli-mcp",
@@ -1774,7 +1568,8 @@ def _call_analyze_path_task_tool(arguments: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(recommendation_payload.get("recommendation", {}), dict)
         else {}
     )
-    decision_paths = _decision_paths_from_map_payload(map_payload)
+    blocked = bool(recommendation.get("requires_clarification"))
+    decision_paths = [] if blocked else _decision_paths_from_map_payload(map_payload)
     command_guidance = _recommended_and_alternative_commands(
         map_payload,
         recommendation,
@@ -1790,7 +1585,7 @@ def _call_analyze_path_task_tool(arguments: Dict[str, Any]) -> Dict[str, Any]:
         recommendation,
         command_guidance,
     )
-    next_step_cards = _user_facing_next_step_cards(
+    next_step_cards = [] if blocked else _user_facing_next_step_cards(
         map_payload,
         recommendation,
         command_guidance,
@@ -1836,13 +1631,15 @@ def _call_analyze_path_task_tool(arguments: Dict[str, Any]) -> Dict[str, Any]:
             "current_stage": map_payload.get("current_stage"),
             "current_label": map_payload.get("current_label"),
             "current_stage_confidence": map_payload.get("current_stage_confidence"),
-            "recommended_action": map_payload.get("recommended_action"),
+            "recommended_action": None if blocked else map_payload.get("recommended_action"),
             "resume_recommended": map_payload.get("resume_recommended"),
             "rerun_recommended": map_payload.get("rerun_recommended"),
             "scenario_summary": scenario.get("summary", ""),
             "communication_goals": scenario.get("communication_goals", []),
             "required_user_decisions": scenario.get("required_user_decisions", []),
             "recommended_command": recommendation.get("recommended_command"),
+            "requires_clarification": recommendation.get("requires_clarification", False),
+            "recommendation_reason": recommendation.get("why"),
             "missing_parameters": recommendation.get("missing_parameters", []),
             "confirm_parameters": recommendation.get("confirm_parameters", []),
             "important_optional_parameters": recommendation.get("important_optional_parameters", []),
@@ -1875,7 +1672,7 @@ def _call_analyze_path_task_tool(arguments: Dict[str, Any]) -> Dict[str, Any]:
                 "compose_next_step_explanations_in_your_own_words": True,
                 "prefer_detected_input_candidates_over_generic_input_phrasing": True,
                 "use_agent_reasoning_rules_to_avoid_command_misfires": True,
-                "use_upstream_recovery_paths_when_a_downstream_matrix_input_fails": True,
+                "require_confirmation_before_upstream_recovery_or_overwrite": True,
                 "use_project_context_notes_to_explain_builtin_defaults_and_iobrpy_specific_behavior": True,
                 "use_execution_guardrails_before_constructing_clustering_commands": True,
                 "ask_pre_execution_questions_when_a_card_requires_user_choice": True,
@@ -1896,7 +1693,7 @@ def _call_analyze_path_task_tool(arguments: Dict[str, Any]) -> Dict[str, Any]:
             "Explain why each presented recommendation matches the current state, what input data it needs, which detected files or directories are the best current inputs, and what result it will produce.",
             "When a next-step card includes existing_input_candidates or detected_input_story, use those concrete paths and explanations instead of vague phrases such as 'existing TME feature files'.",
             "When a card includes agent_reasoning_rules, use them to explain why that command fits or does not fit the current request before execution.",
-            "When a downstream matrix command card includes upstream_recovery_paths, use them if the current TPM-like matrix is unusable or the command fails. Regenerated TPM should be standardized with log2_eset before retrying downstream functions.",
+            "Treat upstream_recovery_paths as proposals only. Verify input_scale, cohort and annotation. Obtain explicit approval before rebuilding, overwriting or retrying.",
             "When a clustering card includes execution_guardrails, follow them before choosing the input matrix or constructing `--features` ranges.",
             "When a card includes pre_execution_questions, ask or answer those matrix-choice questions before executing the native clustering command.",
             "When concise_confirmation_plan or concise_confirmation_prompts are present, prefer them over raw confirm_parameters. Ask only the one or two highest-impact questions first, and phrase them as short natural-language numbered options when possible.",
@@ -2182,14 +1979,10 @@ from .mcp_execution import (
     _directory_target_for_output_path,
     _materialize_directory_targets,
     _materialize_output_targets_from_arguments,
-    _materialize_output_targets_for_step,
     _trim_output_excerpt,
     _summarize_failure_for_transport,
-    _auto_recovery_step_output_paths,
-    _generated_output_paths_from_step_records,
     _auto_recovery_step_record,
     _attempt_retry_after_preparing_output_targets,
-    _attempt_preferred_upstream_recovery_path,
     _maybe_auto_recover_native_failure,
     _execute_native_command,
     call_tool,

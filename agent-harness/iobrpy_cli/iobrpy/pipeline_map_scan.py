@@ -8,8 +8,9 @@ import fnmatch
 import os
 import re
 from collections import deque
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 
 _QUICK_GENERIC_DESCENT_LIMIT = 128
@@ -21,6 +22,8 @@ _QUICK_MIN_MAX_DEPTH = 10
 _QUICK_MIN_MAX_ENTRIES = 12000
 _FULL_GENERIC_DEEP_SCAN_LIMIT = 3
 _EXPLICIT_FOCUS_GENERIC_DEEP_SCAN_LIMIT = 1
+_DISCOVERY_DIR_LIMIT = 2048
+_BULK_DISCOVERY_DIR_LIMIT = 512
 _ADAPTIVE_SCAN_PROBE_LIMIT = 256
 _ADAPTIVE_LARGE_TOP_LEVEL_THRESHOLD = 24
 _ADAPTIVE_VERY_LARGE_TOP_LEVEL_THRESHOLD = 96
@@ -61,11 +64,16 @@ _BULK_STAGE_DIR_RULES = {
 }
 
 
+@lru_cache(maxsize=1024)
+def _pattern_matcher(pattern: str):
+    return re.compile(fnmatch.translate(_normalize_pattern(pattern).lower())).match
+
+
 class _EntryMatcher:
     def __init__(self, entries: Iterable[str]):
         normalized_entries = [_normalize_pattern(str(entry)).rstrip("/") for entry in entries if str(entry).strip()]
         self._rows = [
-            (entry, Path(entry).name, entry.lower(), Path(entry).name.lower())
+            (entry, entry.lower(), entry.rsplit("/", 1)[-1].lower())
             for entry in normalized_entries
         ]
         self._nonempty_dirs = _nonempty_directory_entries(normalized_entries)
@@ -78,15 +86,10 @@ class _EntryMatcher:
         if cached is not None:
             return cached[:]
 
-        normalized_lower = normalized.lower()
+        match = _pattern_matcher(normalized)
         matches: List[str] = []
-        for entry, basename, entry_lower, basename_lower in self._rows:
-            if (
-                fnmatch.fnmatch(entry, normalized)
-                or fnmatch.fnmatch(basename, normalized)
-                or fnmatch.fnmatch(entry_lower, normalized_lower)
-                or fnmatch.fnmatch(basename_lower, normalized_lower)
-            ):
+        for entry, entry_lower, basename_lower in self._rows:
+            if match(entry_lower) or match(basename_lower):
                 if _is_empty_directory_match(entry, self._nonempty_dirs):
                     continue
                 matches.append(entry)
@@ -96,14 +99,22 @@ class _EntryMatcher:
         self._match_cache[cache_key] = matches[:]
         return matches
 
-    def collect(self, patterns: Iterable[str], *, limit: int = 3) -> List[str]:
+    def collect(
+        self, patterns: Iterable[str], *, limit: int = 3,
+        accept: Optional[Callable[[str], bool]] = None,
+    ) -> List[str]:
         matches: List[str] = []
         for pattern in patterns:
-            for match in self.match_pattern(pattern, limit=limit):
-                if match not in matches:
+            # Most paths qualify immediately. Only expand a capped search
+            # when early matches failed the stage's eligibility check.
+            candidates = self.match_pattern(pattern, limit=limit)
+            if accept and len(candidates) == limit and not all(map(accept, candidates)):
+                candidates = self.match_pattern(pattern, limit=len(self._rows))
+            for match in candidates:
+                if match not in matches and (accept is None or accept(match)):
                     matches.append(match)
-            if len(matches) >= limit:
-                break
+                    if len(matches) >= limit:
+                        return matches
         return matches
 
 
@@ -124,9 +135,10 @@ def _nonempty_directory_entries(entries: Iterable[str]) -> Set[str]:
         normalized = _normalize_pattern(str(entry)).rstrip("/")
         if not normalized:
             continue
-        parts = Path(normalized).parts
-        for idx in range(1, len(parts)):
-            nonempty.add(Path(*parts[:idx]).as_posix())
+        parent = normalized.rpartition("/")[0]
+        while parent and parent not in nonempty:
+            nonempty.add(parent)
+            parent = parent.rpartition("/")[0]
     return nonempty
 
 
@@ -147,6 +159,7 @@ def _path_parts_lower(relpath: str) -> Tuple[str, ...]:
     return tuple(part.lower() for part in Path(relpath).parts)
 
 
+@lru_cache(maxsize=4096)
 def _part_tokens(part: str) -> Tuple[str, ...]:
     lower = part.lower()
     tokens = tuple(token for token in re.split(r"[^a-z0-9]+", lower) if token)
@@ -318,25 +331,56 @@ def _matches_bulk_stage_file(relpath: str, kind: str, *, for_classification: boo
     return False
 
 
-def _probe_bulk_stage_child_kind(dir_path: Path, kind: str) -> bool:
+def _is_repeated_bulk_file(name: str, kind: str) -> bool:
+    name = name.lower()
+    if name.endswith((".psi", ".psi.gz", ".rdata", ".rds")) or any(
+        token in name for token in ("merged", "summary", "cohort", "matrix", "immdata", "immune_indices", "multiqc")
+    ):
+        return False
+    if kind == "salmon":
+        return name == "quant.sf"
+    if kind == "qc":
+        return "fastp" in name and name.endswith((".json", ".html", ".fq.gz", ".fastq.gz"))
+    if kind == "trust4":
+        return name.endswith(("_report.tsv", "_airr.tsv", "_airr_align.tsv", "_cdr3.out", "_final.out",
+                              "_raw.out", "_annot.fa", "_assembled_reads.fa", ".trust4.done"))
+    return _matches_bulk_stage_file(name, kind, for_classification=True)
+
+
+def _scan_entry_kind(item: os.DirEntry) -> Optional[str]:
+    # STAR scratch trees can contain temporary files resembling other tools'
+    # finished matrices. Never use them to infer completed steps.
+    if item.is_dir(follow_symlinks=False):
+        name = item.name.lower()
+        if name in {".git", "__pycache__", ".ipynb_checkpoints", ".pytest_cache", "startmp"} or name.endswith("_startmp"):
+            return None
+        return "dir"
+    return "file" if item.is_file() else None
+
+
+def _probe_bulk_stage_child_kind(dir_path: Path) -> Optional[str]:
     try:
         with os.scandir(dir_path) as iterator:
             for index, item in enumerate(iterator):
                 if index >= _BULK_STAGE_CHILD_ENTRY_LIMIT:
                     break
                 name = item.name
-                relpath = f"{dir_path.name}/{name}"
                 try:
-                    is_dir = item.is_dir(follow_symlinks=False)
+                    entry_kind = _scan_entry_kind(item)
                 except OSError:
-                    is_dir = False
-                if _matches_bulk_stage_file(relpath, kind, for_classification=True):
-                    return True
-                if kind == "hla" and is_dir and _path_has_part_token(name, "spechla", "extracthlaread"):
-                    return True
+                    continue
+                if entry_kind is None:
+                    continue
+                if entry_kind == "dir":
+                    if _path_has_part_token(name, "spechla", "extracthlaread"):
+                        return "hla"
+                    continue
+                for kind in _BULK_STAGE_DIR_RULES:
+                    if _matches_bulk_stage_file(name, kind, for_classification=True):
+                        return kind
     except OSError:
-        return False
-    return False
+        return None
+    return None
 
 
 def _bulk_stage_dir_kind(
@@ -347,23 +391,22 @@ def _bulk_stage_dir_kind(
 ) -> Optional[str]:
     dirnames = dirnames or []
     filenames = filenames or []
-    relpath = rel_dir.as_posix()
-    parts = {part.lower() for part in rel_dir.parts if part}
-    if relpath in {"", "."} and not parts:
+    # A stage name describes this directory, not every nested export.
+    if not rel_dir.parts:
         return None
+    local_name = rel_dir.name.lower()
     for kind, spec in _BULK_STAGE_DIR_RULES.items():
-        if parts.intersection(spec["exact_parts"]) or _path_has_part_token(relpath, *spec["semantic_tokens"]):
+        if local_name in spec["exact_parts"] or _path_has_part_token(local_name, *spec["semantic_tokens"]):
             return kind
     for kind in _BULK_STAGE_DIR_RULES:
-        if any(_matches_bulk_stage_file(normalized_relpath, kind, for_classification=True) for _name, _relpath, normalized_relpath in filenames):
+        if any(_matches_bulk_stage_file(name, kind, for_classification=True) for name, _, _ in filenames):
             return kind
         if kind == "hla" and any(_path_has_part_token(name, "spechla", "extracthlaread") for name, _relpath, _normalized_relpath in dirnames):
             return kind
-    for kind in _BULK_STAGE_DIR_RULES:
-        for index, (name, _relpath, _normalized_relpath) in enumerate(sorted(dirnames, key=lambda item: item[0])):
-            if index >= _BULK_STAGE_CHILD_PROBE_LIMIT:
-                break
-            if _probe_bulk_stage_child_kind(current_path / name, kind):
+    if len(dirnames) > min(spec["dir_limit_quick"] for spec in _BULK_STAGE_DIR_RULES.values()):
+        for name, _, _ in sorted(dirnames)[:_BULK_STAGE_CHILD_PROBE_LIMIT]:
+            kind = _probe_bulk_stage_child_kind(current_path / name)
+            if kind:
                 return kind
     return None
 
@@ -380,6 +423,7 @@ def _is_hla_intermediate_read_path(relpath: str) -> bool:
     return _path_has_part_token(relpath, "extracthlaread", "spechla")
 
 
+@lru_cache(maxsize=8192)
 def _scan_file_priority_rank(relpath: str) -> Tuple[int, int, str]:
     lower = relpath.lower()
     name = Path(relpath).name.lower()
@@ -405,7 +449,6 @@ def _scan_file_priority_rank(relpath: str) -> Tuple[int, int, str]:
         "immdata",
     )
     native_summary_names = {
-        "quant.sf",
         "lr_cal.csv",
         "lr_cal.tsv",
         "calculate_sig_score.csv",
@@ -443,12 +486,14 @@ def _scan_file_priority_rank(relpath: str) -> Tuple[int, int, str]:
         "trust4_immdata.csv",
         "trust4_immune_indices.csv",
     }
-    if name in native_summary_names or any(keyword in lower for keyword in summary_keywords):
+    if name in native_summary_names or any(keyword in name for keyword in summary_keywords):
         return (0, len(Path(relpath).parts), relpath)
     if _looks_like_star_count_matrix_name(relpath) or (_has_hla_result_context(relpath) and name.endswith(("_result.tsv", "_result.csv", "_result.txt"))):
         return (0, len(Path(relpath).parts), relpath)
     if any(keyword in lower for keyword in ("tpm", "matrix", "merged")):
         return (1, len(Path(relpath).parts), relpath)
+    if name == "quant.sf" or name.endswith(("readspergene.out.tab", ".psi", ".psi.gz")):
+        return (2, len(Path(relpath).parts), relpath)
     if any(keyword in lower for keyword in ("01-signatures", "02-tme", "03-lr_cal", "04-signatures", "05-tme", "06-lr_cal", "spec hla", "spechla", "hla.result", "hlafinal.type")):
         return (2, len(Path(relpath).parts), relpath)
     return (3, len(Path(relpath).parts), relpath)
@@ -503,13 +548,10 @@ def _resolve_focus_roots(root: Path, focus: Optional[Iterable[str]]) -> List[str
         if not raw_focus:
             continue
         focus_path = Path(raw_focus).expanduser()
-        if focus_path.is_absolute():
-            try:
-                relpath = focus_path.resolve().relative_to(root_resolved)
-            except ValueError:
-                continue
-        else:
-            relpath = focus_path
+        try:
+            relpath = (root_resolved / focus_path).resolve().relative_to(root_resolved)
+        except (ValueError, OSError, RuntimeError):
+            continue
         normalized = _normalize_relpath(relpath).rstrip("/")
         if normalized and normalized != ".":
             resolved_focus_roots.append(normalized)
@@ -517,11 +559,12 @@ def _resolve_focus_roots(root: Path, focus: Optional[Iterable[str]]) -> List[str
     return _dedupe_normalized_paths(resolved_focus_roots)
 
 
-def _relpath_is_under_focus(relpath: str, focus_roots: Iterable[str]) -> bool:
-    normalized = _normalize_relpath(Path(relpath)).rstrip("/")
-    for focus_root in focus_roots:
-        if normalized == focus_root or normalized.startswith(f"{focus_root}/"):
+def _relpath_is_under_focus(relpath: str, focus_roots: Dict[str, None]) -> bool:
+    # Check parents by lookup, not every focus root for every sibling.
+    while relpath:
+        if relpath in focus_roots:
             return True
+        relpath = relpath.rpartition("/")[0]
     return False
 
 
@@ -566,12 +609,7 @@ def _suggest_initial_scan_limits(
     if not path.exists() or not path.is_dir():
         return {
             "requested": requested,
-        "effective": {
-            "max_depth": max_depth,
-            "max_entries": max_entries,
-            "quick": quick,
-            "focus": list(focus or []),
-        },
+            "effective": dict(requested),
             "applied": False,
             "reason_ids": [],
             "probe": {},
@@ -606,6 +644,11 @@ def _suggest_initial_scan_limits(
         reason_ids.append("multiple_summary_result_files")
 
     effective_depth = max_depth
+    if focus and not quick and max_depth == _DEFAULT_MAP_MAX_DEPTH:
+        focus_depth = max((len(Path(p).parts) for p in _resolve_focus_roots(path, focus)), default=0)
+        if focus_depth > max_depth:
+            effective_depth = focus_depth + 2
+            reason_ids.append("deep_focus_path")
     effective_entries = max_entries
     unbounded_entries_requested = max_entries <= 0
 
@@ -667,18 +710,11 @@ def _suggest_initial_scan_limits(
 
 
 def _matches_any_pattern(entry: str, patterns: Iterable[str]) -> bool:
-    basename = Path(entry).name
-    entry_lower = entry.lower()
-    basename_lower = basename.lower()
+    entry_lower = _normalize_pattern(entry).lower()
+    basename_lower = entry_lower.rsplit("/", 1)[-1]
     for pattern in patterns:
-        normalized = _normalize_pattern(pattern)
-        normalized_lower = normalized.lower()
-        if (
-            fnmatch.fnmatch(entry, normalized)
-            or fnmatch.fnmatch(basename, normalized)
-            or fnmatch.fnmatch(entry_lower, normalized_lower)
-            or fnmatch.fnmatch(basename_lower, normalized_lower)
-        ):
+        match = _pattern_matcher(pattern)
+        if match(entry_lower) or match(basename_lower):
             return True
     return False
 
@@ -695,6 +731,7 @@ def _scan_path_entries(
     priority_patterns: Optional[Iterable[str]] = None,
     quick: bool = False,
     focus: Optional[Iterable[str]] = None,
+    discover_unfocused: bool = False,
 ) -> Dict[str, Any]:
     entry_limit_enabled = max_entries > 0
     entry_limit: Optional[int] = max_entries if entry_limit_enabled else None
@@ -729,6 +766,7 @@ def _scan_path_entries(
     entries: List[str] = []
     priority_dir_backlog: List[str] = []
     dir_backlog: List[str] = []
+    summary_backlog: List[str] = []
     priority_file_backlog: List[str] = []
     file_backlog: List[str] = []
     truncated = False
@@ -736,9 +774,18 @@ def _scan_path_entries(
     backlog_limit_hit = False
     depth_limited_dir_count = 0
     depth_limited_dirs: List[str] = []
+    unreadable_dirs: List[str] = []
+    unreadable_dir_count = 0
     root = path.resolve()
     priority_queue = deque([(root, Path(), 0)])
     generic_queue: deque[Tuple[Path, Path, int]] = deque()
+    # Keep the normal traversal first. Deferred probes only look for evidence
+    # in branches that focus and bulk sampling would otherwise discard.
+    discovery_queue: deque[Tuple[Path, Path, int, Optional[str]]] = deque()
+    discovery_count = 0
+    bulk_discovery_count = 0
+    discovery_skipped = 0
+    sampled_families: Set[Tuple[Path, str]] = set()
     file_backlog_limit = entry_limit * 4 if entry_limit is not None else None
     normalized_priority_patterns = list(priority_patterns or [])
     quick_skipped_generic_dir_count = 0
@@ -748,37 +795,58 @@ def _scan_path_entries(
     sampled_bulk_child_dir_count = 0
     sampled_bulk_file_count = 0
     explicit_focus_roots = _resolve_focus_roots(root, focus)
-    active_focus_roots = list(explicit_focus_roots)
+    focus_ancestors = {
+        parent.as_posix() for target in explicit_focus_roots
+        for parent in Path(target).parents if parent.parts
+    }
+    active_focus_roots = dict.fromkeys(explicit_focus_roots)
     auto_focus_roots: List[str] = []
     promoted_focus_root_count = 0
     generic_deep_scan_limit: Optional[int] = None
     focus_mode = "explicit" if explicit_focus_roots else "none"
 
-    while priority_queue or generic_queue:
+    while priority_queue or generic_queue or discovery_queue:
+        probing = False
+        skip_kind = None
         if priority_queue:
             current_path, rel_dir, depth = priority_queue.popleft()
-        else:
+        elif generic_queue:
             current_path, rel_dir, depth = generic_queue.popleft()
+        else:
+            current_path, rel_dir, depth, skip_kind = discovery_queue.popleft()
+            probing = True
         try:
             with os.scandir(current_path) as iterator:
                 dirnames: List[Tuple[str, Path, str]] = []
                 filenames: List[Tuple[str, Path, str]] = []
                 for item in iterator:
                     try:
-                        is_dir = item.is_dir(follow_symlinks=False)
+                        entry_kind = _scan_entry_kind(item)
+                        if entry_kind is None:
+                            continue
                     except OSError:
                         continue
 
                     name = item.name
                     relpath = Path(name) if not rel_dir.parts else rel_dir / name
                     normalized_relpath = _normalize_relpath(relpath)
-                    if is_dir:
+                    if entry_kind == "dir":
                         dirnames.append((name, relpath, normalized_relpath))
                         continue
                     filenames.append((name, relpath, normalized_relpath))
         except OSError:
+            unreadable_dir_count += 1
+            if len(unreadable_dirs) < 20:
+                unreadable_dirs.append(rel_dir.as_posix())
             continue
 
+        if skip_kind and (rel_dir.parent, skip_kind) in sampled_families:
+            # A sampled-out library can still contain a nested stage or a
+            # cohort table. Ignore only its repeated per-library artifacts.
+            filenames = [
+                item for item in filenames
+                if not _is_repeated_bulk_file(item[0], skip_kind)
+            ]
         bulk_stage_kind = _bulk_stage_dir_kind(current_path, rel_dir, dirnames, filenames)
         sampled_dir_limit: Optional[int] = None
         sampled_file_limit: Optional[int] = None
@@ -790,7 +858,7 @@ def _scan_path_entries(
         if not rel_dir.parts:
             auto_focus_roots = _auto_focus_root_candidates(dirnames)
             if not active_focus_roots and auto_focus_roots:
-                active_focus_roots = list(auto_focus_roots)
+                active_focus_roots = dict.fromkeys(auto_focus_roots)
                 focus_mode = "auto"
             if not quick and active_focus_roots:
                 generic_deep_scan_limit = min(
@@ -798,13 +866,13 @@ def _scan_path_entries(
                     _EXPLICIT_FOCUS_GENERIC_DEEP_SCAN_LIMIT if explicit_focus_roots else _FULL_GENERIC_DEEP_SCAN_LIMIT,
                 )
         elif (
-            not quick
+            not quick and not probing and dirnames
             and not _relpath_is_under_focus(rel_dir.as_posix(), active_focus_roots)
             and _should_promote_directory_focus(rel_dir, dirnames, bulk_stage_kind)
         ):
             normalized_rel_dir = _normalize_relpath(rel_dir).rstrip("/")
             if normalized_rel_dir and normalized_rel_dir not in active_focus_roots:
-                active_focus_roots.append(normalized_rel_dir)
+                active_focus_roots[normalized_rel_dir] = None
                 promoted_focus_root_count += 1
                 if focus_mode == "none":
                     focus_mode = "auto"
@@ -815,7 +883,8 @@ def _scan_path_entries(
                 )
 
         for index, (name, relpath, normalized_relpath) in enumerate(sorted(dirnames, key=lambda item: item[0])):
-            is_focus_dir = _relpath_is_under_focus(normalized_relpath, active_focus_roots)
+            on_focus_path = normalized_relpath in focus_ancestors or normalized_relpath in active_focus_roots
+            is_focus_dir = on_focus_path or _relpath_is_under_focus(normalized_relpath, active_focus_roots)
             is_priority_dir = _is_priority_scan_dir(normalized_relpath) or is_focus_dir
             target_dir_backlog = priority_dir_backlog if is_priority_dir else dir_backlog
             if file_backlog_limit is None or len(target_dir_backlog) < file_backlog_limit:
@@ -824,11 +893,20 @@ def _scan_path_entries(
                 truncated = True
                 backlog_limit_hit = True
             if depth < max_depth:
-                if sampled_dir_limit is not None and index >= sampled_dir_limit:
-                    sampled_bulk_child_dir_count += 1
-                    continue
                 queue_entry = (current_path / name, relpath, depth + 1)
-                if is_priority_dir:
+                if (
+                    sampled_dir_limit is not None and index >= sampled_dir_limit
+                    and not on_focus_path and not _is_priority_scan_dir(name)
+                    and not _path_has_part_token(name, "results", "summary", "merged", "export", "output", "tpm")
+                ):
+                    sampled_bulk_child_dir_count += 1
+                    if not quick and bulk_discovery_count < _BULK_DISCOVERY_DIR_LIMIT:
+                        discovery_queue.append((*queue_entry, bulk_stage_kind))
+                        bulk_discovery_count += 1
+                    elif not quick:
+                        discovery_skipped += 1
+                    continue
+                if is_priority_dir and (not probing or on_focus_path or _is_priority_scan_dir(name)):
                     priority_queue.append(queue_entry)
                 elif quick and depth >= 1:
                     if quick_generic_descents >= _QUICK_GENERIC_DESCENT_LIMIT:
@@ -837,9 +915,14 @@ def _scan_path_entries(
                     else:
                         generic_queue.append(queue_entry)
                         quick_generic_descents += 1
-                elif not quick and generic_deep_scan_limit is not None and depth >= generic_deep_scan_limit:
+                elif probing or (not quick and generic_deep_scan_limit is not None and depth >= generic_deep_scan_limit):
                     full_skipped_generic_dir_count += 1
-                    truncated = True
+                    if (probing or discover_unfocused or not explicit_focus_roots) and discovery_count < _DISCOVERY_DIR_LIMIT:
+                        discovery_queue.append((*queue_entry, None))
+                        discovery_count += 1
+                    else:
+                        discovery_skipped += 1
+                        truncated = True
                 else:
                     generic_queue.append(queue_entry)
             else:
@@ -849,17 +932,18 @@ def _scan_path_entries(
 
         file_matches_kept = 0
         for _name, _relpath, normalized_relpath in sorted(filenames, key=lambda item: _scan_file_priority_rank(item[2])):
-            if bulk_stage_kind and not _matches_bulk_stage_file(normalized_relpath, bulk_stage_kind):
-                continue
-            if sampled_file_limit is not None and file_matches_kept >= sampled_file_limit:
-                sampled_bulk_file_count += 1
-                continue
-            file_matches_kept += 1
-            target_backlog = (
-                priority_file_backlog
-                if normalized_priority_patterns and _matches_any_pattern(normalized_relpath, normalized_priority_patterns)
-                else file_backlog
-            )
+            if bulk_stage_kind and _is_repeated_bulk_file(_name, bulk_stage_kind):
+                if sampled_file_limit is not None and file_matches_kept >= sampled_file_limit:
+                    sampled_bulk_file_count += 1
+                    continue
+                file_matches_kept += 1
+                sampled_families.add((rel_dir.parent, bulk_stage_kind))
+            if _scan_file_priority_rank(normalized_relpath)[0] <= 1:
+                target_backlog = summary_backlog
+            elif normalized_priority_patterns and _matches_any_pattern(normalized_relpath, normalized_priority_patterns):
+                target_backlog = priority_file_backlog
+            else:
+                target_backlog = file_backlog
             if file_backlog_limit is not None and len(target_backlog) >= file_backlog_limit:
                 truncated = True
                 backlog_limit_hit = True
@@ -867,20 +951,22 @@ def _scan_path_entries(
             target_backlog.append(normalized_relpath)
 
     priority_dir_backlog.sort()
+    summary_backlog.sort(key=_scan_file_priority_rank)
     priority_file_backlog.sort(key=_scan_file_priority_rank)
     dir_backlog.sort()
     file_backlog.sort(key=_scan_file_priority_rank)
 
-    for bucket in (priority_dir_backlog, priority_file_backlog, dir_backlog, file_backlog):
+    directories: List[str] = []
+    for bucket in (summary_backlog, priority_file_backlog, priority_dir_backlog, file_backlog, dir_backlog):
         for entry in bucket:
             if entry_limit is not None and len(entries) >= entry_limit:
                 truncated = True
                 entry_limit_hit = True
                 break
             entries.append(entry)
-        if entry_limit is not None and len(entries) >= entry_limit:
-            truncated = True
-            entry_limit_hit = True
+            if bucket is priority_dir_backlog or bucket is dir_backlog:
+                directories.append(entry)
+        if entry_limit_hit:
             break
 
     truncated_reason_ids: List[str] = []
@@ -892,11 +978,18 @@ def _scan_path_entries(
         truncated_reason_ids.append("depth_limit_hit")
     if quick_skipped_generic_dir_count:
         truncated_reason_ids.append("quick_generic_branches_skipped")
-    if full_skipped_generic_dir_count:
+    if full_skipped_generic_dir_count > discovery_count:
         truncated_reason_ids.append("generic_branches_shallow_scanned")
+    if discovery_skipped:
+        truncated = True
+        truncated_reason_ids.append("branches_not_probed")
+    if unreadable_dir_count:
+        truncated = True
+        truncated_reason_ids.append("unreadable_directories")
 
     return {
         "entries": entries,
+        "directories": directories,
         "entry_count": len(entries),
         "truncated": truncated,
         "max_depth": max_depth,
@@ -908,6 +1001,11 @@ def _scan_path_entries(
         "truncated_reason_ids": truncated_reason_ids,
         "depth_limited_dir_count": depth_limited_dir_count,
         "depth_limited_dirs": depth_limited_dirs,
+        "unreadable_dir_count": unreadable_dir_count,
+        "unreadable_dirs": unreadable_dirs,
+        "discovery_dir_count": discovery_count,
+        "bulk_discovery_dir_count": bulk_discovery_count,
+        "unprobed_dir_count": discovery_skipped,
         "strategy": "quick" if quick else "full",
         "quick_skipped_generic_dir_count": quick_skipped_generic_dir_count,
         "full_skipped_generic_dir_count": full_skipped_generic_dir_count,

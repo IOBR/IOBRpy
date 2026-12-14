@@ -2,13 +2,12 @@ import numpy as np
 import scipy
 import time
 from datetime import datetime, timedelta
-import multiprocessing
-from itertools import repeat
 import pandas as pd
 
 from . import references
 from . import joint_post
 from . import theta_post
+from .parallel import run_tasks
 
 
 def multinomial_rvs(count, p, rng=None, method="binomial"):
@@ -332,41 +331,16 @@ class GibbsSampler:
         seed = gibbs_control['seed']
         print("Start run...")
 
-        ctx = multiprocessing.get_context("fork")
-        chunk_size = max(1, int(np.ceil(X.shape[0] / (gibbs_control['n.cores'] * 4))))
-        if not final:
-            seeds = GibbsSampler._spawn_seeds(seed, X.shape[0], backend=rng_backend)
-            with ctx.Pool(processes=gibbs_control['n.cores']) as pool:
-                X_input = [X[i, :] for i in np.arange(X.shape[0])]
-                star_input = zip(
-                    X_input,
-                    repeat(phi),
-                    repeat(alpha),
-                    repeat(gibbs_idx),
-                    repeat(chain_length),
-                    seeds,
-                    repeat(rng_backend),
-                    repeat(compute_elbo),
-                    repeat(fast_mult),
-                )
-                gibbs_list = pool.starmap(GibbsSampler.sample_Z_theta_n, star_input, chunksize=chunk_size)
-            return joint_post.JointPost.new(self.X.index, self.X.columns, phi.index, gibbs_list)
-        else:
-            seeds = GibbsSampler._spawn_seeds(seed, X.shape[0], backend=rng_backend)
-            with ctx.Pool(processes=gibbs_control['n.cores']) as pool:
-                X_input = [X[i, :] for i in np.arange(X.shape[0])]
-                star_input = zip(
-                    X_input,
-                    repeat(phi),
-                    repeat(alpha),
-                    repeat(gibbs_idx),
-                    repeat(chain_length),
-                    seeds,
-                    repeat(rng_backend),
-                    repeat(fast_mult),
-                )
-                gibbs_list = pool.starmap(GibbsSampler.sample_theta_n , star_input, chunksize=chunk_size)
+        seeds = GibbsSampler._spawn_seeds(seed, X.shape[0], backend=rng_backend)
+        arguments = [(row, phi, alpha, gibbs_idx, chain_length, seed_i, rng_backend)
+                     for row, seed_i in zip(X, seeds)]
+        if final:
+            tasks = [args + (fast_mult,) for args in arguments]
+            gibbs_list = run_tasks(GibbsSampler.sample_theta_n, tasks, gibbs_control['n.cores'])
             return theta_post.ThetaPost.new(self.X.index, self.X.columns, gibbs_list)
+        tasks = [args + (compute_elbo, fast_mult) for args in arguments]
+        gibbs_list = run_tasks(GibbsSampler.sample_Z_theta_n, tasks, gibbs_control['n.cores'])
+        return joint_post.JointPost.new(self.X.index, self.X.columns, phi.index, gibbs_list)
 
 
     def run_gibbs_refTumor(self):
@@ -402,10 +376,7 @@ class GibbsSampler:
                 fast_mult,
             ))
 
-        ctx = multiprocessing.get_context("fork")
-        chunk_size = max(1, int(np.ceil(len(star_input) / (gibbs_control['n.cores'] * 4))))
-        with ctx.Pool(processes=gibbs_control['n.cores']) as pool:
-            gibbs_list = pool.starmap(GibbsSampler.sample_theta_n , star_input, chunksize=chunk_size)
+        gibbs_list = run_tasks(GibbsSampler.sample_theta_n, star_input, gibbs_control['n.cores'])
         
         return theta_post.ThetaPost.new(self.X.index, [key] + list(psi_env.index), gibbs_list)
 

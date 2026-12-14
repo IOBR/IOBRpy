@@ -1,6 +1,6 @@
 ---
 name: iobrpy-result
-description: Compare, statistically analyze, visualize, audit, and interpret outputs from every registered IOBRpy result-producing command except ai. Supports arbitrary verified independent, multigroup, paired, repeated-measures, continuous, adjusted, and survival contrasts; differential analysis always includes boxplots and heatmaps. Builds claim-led, reviewer-ready figures while preserving method semantics, provenance, uncertainty, source data, and editable exports. Covers FASTQ QC, Salmon/STAR, matrix processing, signatures, TME methods, ligand-receptor scores, clustering, TRUST4, HLA, runall, and tme_profile. Use when the user asks to explore, plot, compare groups or conditions, run differential analysis, summarize, explain, biologically interpret, or prepare publication figures from IOBRpy result directories or tables.
+description: Compare, statistically analyze, visualize, audit, and interpret outputs from every registered IOBRpy result-producing command except ai. Assesses within-cohort signal robustness across related signatures or methods. Supports arbitrary verified independent, multigroup, paired, repeated-measures, continuous, adjusted, and survival contrasts; differential analysis always includes boxplots and heatmaps. Builds claim-led, reviewer-ready figures while preserving method semantics, provenance, uncertainty, source data, and editable exports. Covers FASTQ QC, Salmon/STAR, matrix processing, signatures, TME methods, ligand-receptor scores, clustering, TRUST4, HLA, SUPPA event and isoform PSI, runall, and tme_profile. Use when the user asks to explore, plot, compare groups or conditions, run differential analysis, summarize, explain, biologically interpret, or prepare publication figures from IOBRpy result directories or tables.
 ---
 
 # IOBRpy Result
@@ -66,6 +66,9 @@ figure, create a chart, revise an existing figure, or prepare publication graphi
 A request for differential analysis or statistical group testing also requires figure
 creation because its minimum delivery is a boxplot plus a heatmap. Treat that request as
 explicit visualization intent and apply the backend gate before inspecting result files.
+
+Requests to fit a new sample clustering or inferential model are analysis requests even
+without visualization intent. Apply the study-design review before fitting.
 
 The following requests are interpretation-only unless they also contain explicit
 visualization intent:
@@ -146,13 +149,14 @@ annotation density, and panel balance are judged at the delivered dimensions.
 ## Core Workflow
 
 1. Establish the evidence inventory.
-   - For an IOBRpy output directory, run `iobrpy-cli map --path <path> --json` once
-     and use its concrete evidence paths.
+   - Reuse the current workflow map and reviewed evidence at handoff for the same
+     unchanged path. For a standalone directory use `map_path` or
+     `iobrpy-cli map --path <path> --json` once. Read scan notes and separate projects
+     by `scan.stage_parents`. Unreadable, unprobed or truncated areas remain unresolved.
    - Read [references/source-classification.md](references/source-classification.md) and
      classify every candidate file before reading values into one analysis.
-   - If the directory is mixed, nonstandard, or contains likely/reusable/external evidence,
-     rerun `iobrpy-cli map --path <path> --json --investigate-existing` and use the enriched
-     provenance fields.
+   - Check `existing_result_investigation`, `auto_investigate_existing_performed` and
+     `retry_exhausted` before requesting a focused investigation. Avoid duplicate scans.
    - For explicit tables, inspect headers, shape, IDs, ranges, missingness, and companion
      files directly, then apply the same source-classification rules.
    - Read [references/result-layout.md](references/result-layout.md) when the result type,
@@ -178,12 +182,28 @@ annotation density, and panel balance are judged at the delivered dimensions.
    - Interpret every detected function that produced evidence. Do not skip upstream QC,
      quantification, annotation, normalization, or workflow-wrapper results merely because
      downstream biological tables are also present.
-   - Treat only content-confirmed native evidence as confirmed IOBRpy output. Keep likely,
-     reusable, external, metadata, and unknown files visibly separate.
+   - `confirmed_by_content` verifies a file's role only. Require matching content plus
+     a run log, manifest or observed execution tied to that output to claim IOBRpy origin.
+     Keep compatible, likely, external, metadata and unknown files visibly separate.
    - Separate provenance confirmation from execution completeness. One content-confirmed
      native file can confirm its own role without proving that all expected companion files,
      samples, loci, chains, diagnostics, or child stages completed.
-3. Branch by request type.
+3. Review the study design before new sample clustering or statistical inference.
+   - Use [references/study-design-review.md](references/study-design-review.md) after the
+     evidence inventory and before fitting a clustering, running inferential tests or
+     models, or plotting new inferential results. Where the plotting backend gate applies,
+     resolve it first.
+   - Show the user the verified metadata mapping, effective sample sizes, biological
+     groups, independent units and repeats, relevant covariates, design limitations, and
+     proposed analysis. For group comparisons include statistical power or precision when
+     it can be assessed. When several indicators measure the same signal, use
+     [references/signal-robustness.md](references/signal-robustness.md) to plan the evidence
+     mapping and criteria. Wait for explicit confirmation of that design before execution.
+     Reuse a previously confirmed design only when it covers the same analysis and its
+     material inputs are unchanged.
+   - Skip this step for read-only interpretation of existing results, descriptive
+     summaries, or heatmap ordering used only for display.
+4. Branch by request type.
    - Interpretation-only: skip the plotting backend question, figure contract, plotting code,
      preview generation, and visual QA. Continue directly to evidence-layer interpretation.
    - Visualization: require the plotting backend gate, establish the evidence inventory,
@@ -204,7 +224,7 @@ annotation density, and panel balance are judged at the delivered dimensions.
      Apply this skill's provenance, method-scale, backend, and QA rules whenever an upstream
      blanket rule or R-only call does not match the current IOBRpy evidence. A differential
      analysis must produce a complete statistics table plus both boxplot and heatmap views.
-4. For visualization and differential-analysis requests, implement a bespoke figure set.
+5. For visualization and differential-analysis requests, implement a bespoke figure set.
    - Use [references/visualization.md](references/visualization.md) as a visual grammar,
      not a template catalog.
    - Adapt layout, ordering, transformations, annotations, and panel balance to the result.
@@ -220,10 +240,15 @@ annotation density, and panel balance are judged at the delivered dimensions.
    - Track every generated image file and resolve it to a normalized absolute path.
    - For differential analysis, verify that both the required boxplot and required heatmap
      were generated from saved plotted source data before reporting completion.
-5. Interpret in evidence layers.
+6. Interpret in evidence layers.
    - Separate direct observations, method-aware meaning, biological hypotheses, and limits.
+   - For group comparisons with related biological indicators, apply
+     [references/signal-robustness.md](references/signal-robustness.md). Use its directional
+     partial conjunction test for formal support from at least two evidence families when
+     the inputs allow it. Deliver the within-cohort robustness table for each reported
+     signal and contrast, with gene-level or literature follow-up where relevant.
    - Explain why the selected visual encoding supports the conclusion.
-6. Run the applicable sections of [references/qa.md](references/qa.md). For visualization
+7. Run the applicable sections of [references/qa.md](references/qa.md). For visualization
    requests, complete its render-inspect-revise loop at final size and verify editable text,
    source-data traceability, and the export bundle before delivery.
 
@@ -233,7 +258,7 @@ The supported result-producing command set is defined by
 `src/iobrpy/RAG_MCP/iobrpy_required_params.json` and mirrored in
 [references/function-coverage.md](references/function-coverage.md).
 
-- Cover all 27 registered commands in that table.
+- Cover all 28 registered commands in that table.
 - Exclude `ai`: it orchestrates tools but does not define a standalone biological result
   format to interpret.
 - A workflow wrapper such as `runall` or `tme_profile` requires both wrapper-level
@@ -305,6 +330,57 @@ Use this order:
 
 Prefer cross-method concordance in direction or rank. Do not compare raw magnitudes across
 different deconvolution methods.
+
+## Decision Boundaries
+
+Show the complete table in substantive standalone analysis or interpretation replies,
+including single-file requests. When the workflow checklist is shown, put this table
+immediately below it with a blank line. Otherwise put it after the findings and before
+the disclosure labels. Localize all five columns and preserve the full row order.
+For a handoff from `/iobrpy`, show the table if it has not already been shown for this
+request. Keep backend-selection and confirmation-only questions in their existing format.
+Do not add a workflow checklist solely for a standalone result review. Reading a map
+internally does not count as showing either table. Include all nine rows and all five
+columns, including Default action. It describes the usual next step and grants no
+permission to execute it.
+
+All AI recommendations are advisory and require user confirmation before adoption or
+execution. Apply each row within the requested scope. Scientific judgment remains with
+the researcher.
+
+| Decision point | What IOBRpy determines | What the user must assess | Key assumptions / contraindications | Default action |
+|---|---|---|---|---|
+| Project scan | Detected inputs, evidence paths, and pipeline stage | Intended goal and suitability of ambiguous inputs | File names and partial scans give limited evidence | Scan first, verify disputed items, and show the checklist. |
+| Workflow route | Candidate routes and their declared input types | FASTQ to Salmon or STAR, TPM to TME, HLA, repertoire, or PSI goal | TPM cannot supply raw reads. Batch HLA requires compatible BAM. | Explain any mismatch and confirm the route. |
+| Parameters and output paths | Supported flags, required inputs, and native output layout | Reference or index, resources, output destination, and reuse | Existing outputs can collide. References must match inputs. | Verify paths and get confirmation for missing choices or reuse. |
+| Execution and recovery | Logs, exit status, completion markers, and produced files | Whether to resume, reuse, or rerun | Markers can be stale and outputs can be partial | Execute the confirmed plan and verify the resulting files. |
+| Handoff to `iobrpy-result` | Available result files and native method details | Whether the results answer the question and what follow-up is wanted | Usable results require content and provenance evidence | Hand off verified results when requested or confirmed. |
+| Clustering and study design | Sample IDs and features recorded in the input or outputs | Cohort, units, replication, grouping, covariates, and feature scope | Ambiguous IDs, confounding, and sparse groups limit design | Review and confirm the design before fitting. |
+| Statistical comparison | Result values, scales, and method semantics | Contrasts, meaningful effects, and model assumptions | Dependence and multiple testing affect inference | Confirm the plan, then report effects, uncertainty, and robustness. |
+| Visualization | Available quantitative results and their units | Python or R, intended audience, and figure message | Figure scaling and selected features can affect interpretation | Confirm the backend for new figures and verify exports and source data. |
+| Biological interpretation | Native measures and documented method limits | Biological plausibility, novelty, and strength of the claim | Shared data and external context limit corroboration | Distinguish observations, hypotheses, and validation evidence. |
+
+## Label AI Judgment, Workflow Steps, And Skill Rules
+
+In each substantive final analysis or interpretation reply, write a brief task-specific
+account of what shaped the result. Localize the three labels into the request language.
+
+- Under **AI judgment**, name the material decisions you made, such as judging ambiguous
+  provenance, proposing a test or plot, or interpreting a pattern. Cite the evidence or
+  assumption that mattered and flag any unresolved uncertainty.
+- Under **IOBRpy workflow**, name the native method and relevant output. State whether each
+  material step was newly executed, verified from existing results, partial, or unverified.
+  Treat file-discovery helpers as inspection evidence.
+- Under **Fixed skill rules**, name the mandatory checks, confirmation steps, or deliverables
+  that affected the task. State what was applied, what it found or required, and whether any
+  required step remains pending.
+
+Write the account from the actual work performed and keep it short. Place the labels after
+the decision table when shown, or near the findings. If a step combined a
+model decision and a fixed requirement, name both roles. For example, report the model's
+choice of a paired test and the skill's requirement to verify subject IDs and obtain design
+confirmation. Include all three labels, noting briefly if one does not apply. Use one
+set of labels across a handoff. Interim questions keep their existing format.
 
 ## Deliverables
 

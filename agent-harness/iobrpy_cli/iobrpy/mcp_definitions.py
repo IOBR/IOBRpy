@@ -40,7 +40,8 @@ COMMAND_SEMANTIC_NOTES: Dict[str, Dict[str, List[str]]] = {
             "If --mini_gene_count is omitted, runall uses --mini_gene_count 2.",
             "If --adjust_eset is omitted, runall enables --adjust_eset.",
             "If --remove_version is omitted, salmon mode still adds it to prepare_salmon and star mode still adds it to count2tpm.",
-            "If quanTIseq-specific flags are omitted, runall enables --arrays, --tumor, and --scale_mrna.",
+            "runall enables quanTIseq --tumor and --scale_mrna by default. Add --arrays to enable array mode.",
+            "CIBERSORT quantile normalization is off by default. Add --QN True to enable it.",
             "If EPIC reference is omitted, runall uses --reference TRef.",
             "If LR_cal flags are omitted, runall uses --data_type tpm, --id_type symbol, --cancer_type pancan, and --verbose.",
             "TRUST4 is invoked from the runall output FASTQ/QC tree and defaults its input via --fqdir unless overridden.",
@@ -59,7 +60,8 @@ COMMAND_SEMANTIC_NOTES: Dict[str, Dict[str, List[str]]] = {
             "If --adjust_eset is omitted, tme_profile enables --adjust_eset.",
             "If ESTIMATE platform is omitted, tme_profile uses --platform affymetrix.",
             "If MCPcounter features are omitted, tme_profile uses --features HUGO_symbols.",
-            "If quanTIseq-specific flags are omitted, tme_profile enables --arrays, --tumor, and --scale_mrna.",
+            "tme_profile enables quanTIseq --tumor and --scale_mrna by default. Add --arrays to enable array mode.",
+            "CIBERSORT quantile normalization is off by default. Add --QN True to enable it.",
             "If EPIC reference is omitted, tme_profile uses --reference TRef.",
             "If LR_cal flags are omitted, tme_profile uses --data_type tpm, --id_type symbol, --cancer_type pancan, and --verbose.",
         ],
@@ -529,7 +531,7 @@ TASK_COMMAND_SIGNAL_SPECS: Dict[str, Dict[str, Any]] = {
         ),
         "question_id": "confirm_hla_input_type",
         "question": (
-            "Are you trying to run HLA typing from BAM or CRAM inputs, or are you only interpreting existing HLA results?"
+            "Do you have direct BAM files for batch HLA typing, a single indexed alignment for read extraction, or existing HLA results for interpretation?"
         ),
         "question_why": (
             "This distinguishes a native hla_typing run from reuse of external HLA outputs."

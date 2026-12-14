@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download the ten FASTQ pairs used in the IOBRpy worked example."""
+"""Download paired-end FASTQ files from an SRA run manifest."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -7,6 +7,7 @@ import csv
 import gzip
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -30,10 +31,80 @@ EXAMPLE_RUNS = (
 MAX_DOWNLOAD_RETRIES = 3
 FAILED_SAMPLES_FILE = "failed_samples.txt"
 FAILED_SAMPLES_HEADER = ("sample_name", "srr_accession")
+SRA_RUN_ACCESSION = re.compile(r"(?:SRR|ERR|DRR)[0-9]+")
 
 
 def has_data(path):
     return path.is_file() and path.stat().st_size > 0
+
+
+def manifest_delimiter(path, source):
+    preferred = "," if path.suffix.lower() == ".csv" else "\t"
+    first_line = next((line.strip() for line in source if line.strip()), "")
+    source.seek(0)
+    for delimiter in dict.fromkeys((preferred, "\t", ",", " ")):
+        try:
+            row = next(csv.reader([first_line], delimiter=delimiter, skipinitialspace=True, strict=True))
+        except csv.Error:
+            continue
+        fields = [field.strip() for field in row]
+        if len(fields) == 2 and (
+            set(fields) == set(FAILED_SAMPLES_HEADER)
+            or any(SRA_RUN_ACCESSION.fullmatch(field) for field in fields)
+        ):
+            return delimiter
+    return preferred
+
+
+def read_manifest(path):
+    records = []
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        delimiter = manifest_delimiter(path, source)
+        lines = (line.strip() for line in source) if delimiter == " " else source
+        rows = csv.reader(lines, delimiter=delimiter, skipinitialspace=True, strict=True)
+        for row in rows:
+            fields = [field.strip() for field in row]
+            if not any(fields):
+                continue
+            if len(fields) != 2:
+                raise ValueError(
+                    f"{path}:{rows.line_num}: expected two columns: sample_name and srr_accession"
+                )
+            records.append((rows.line_num, fields))
+    if not records:
+        raise ValueError(f"{path}: manifest contains no samples")
+
+    first_fields = records[0][1]
+    if set(first_fields) == set(FAILED_SAMPLES_HEADER):
+        accession_column = first_fields.index("srr_accession")
+        records = records[1:]
+    else:
+        for _, fields in records:
+            matches = [index for index, value in enumerate(fields) if SRA_RUN_ACCESSION.fullmatch(value)]
+            if len(matches) == 1:
+                accession_column = matches[0]
+                break
+        else:
+            raise ValueError(f"{path}: cannot determine the accession column; add a sample_name and srr_accession header")
+
+    if not records:
+        raise ValueError(f"{path}: manifest contains no samples")
+
+    runs = []
+    seen_accessions = set()
+    for line_number, fields in records:
+        accession = fields[accession_column]
+        sample = fields[1 - accession_column]
+        location = f"{path}:{line_number}"
+        if not sample or re.search(r'[\x00-\x1f\x7f/\\:*?"<>|]', sample):
+            raise ValueError(f"{location}: sample name must be nonempty and safe for use in a filename")
+        if not SRA_RUN_ACCESSION.fullmatch(accession):
+            raise ValueError(f"{location}: expected an SRR, ERR, or DRR run accession")
+        if accession in seen_accessions:
+            raise ValueError(f"{location}: duplicate run accession {accession}")
+        seen_accessions.add(accession)
+        runs.append((accession, sample))
+    return runs
 
 
 class InvalidArchiveError(RuntimeError):
@@ -79,15 +150,14 @@ def quarantine_cache(cache):
             rejected.rmdir()
             raise
     except OSError as error:
-        raise RuntimeError(f"Could not move invalid cache {cache}: {error}") from error
-    print(f"{cache.name}: moved invalid SRA cache to {destination}", file=sys.stderr, flush=True)
+        raise RuntimeError(f"Could not move rejected SRA cache {cache}: {error}") from error
+    print(f"{cache.name}: moved rejected SRA cache to {destination}", file=sys.stderr, flush=True)
 
 
 def prefetch_archive(accession, cache, prefetch, validator):
     download_command = [prefetch, accession, "-O", str(cache)]
     print(f"{accession}: downloading SRA archive", flush=True)
     for attempt in range(MAX_DOWNLOAD_RETRIES + 1):
-        archive = None
         try:
             subprocess.run(download_command, check=True)
             archive = find_sra_archive(cache, accession)
@@ -96,7 +166,9 @@ def prefetch_archive(accession, cache, prefetch, validator):
             validate_archive(archive, validator)
             return archive
         except (subprocess.CalledProcessError, InvalidArchiveError) as error:
-            if archive is not None:
+            # prefetch can rename its output before checking integrity. Leave partial-only
+            # caches in place so interrupted transfers can still resume.
+            if find_sra_archive(cache, accession) is not None:
                 quarantine_cache(cache)
             if attempt == MAX_DOWNLOAD_RETRIES:
                 raise
@@ -154,7 +226,7 @@ def download_run(accession, destinations, work_dir, threads, prefetch, fasterq, 
     shutil.rmtree(cache)
 
 
-def download_examples(output, threads, batch=1):
+def download_examples(output, threads, batch=1, selected_runs=EXAMPLE_RUNS):
     output.mkdir(parents=True, exist_ok=True)
     work_dir = output / ".iobrpy-sra"
     work_dir.mkdir(exist_ok=True)
@@ -169,7 +241,7 @@ def download_examples(output, threads, batch=1):
 
     try:
         runs = []
-        for accession, sample in EXAMPLE_RUNS:
+        for accession, sample in selected_runs:
             destinations = [output / f"{accession}_{sample}_{mate}.fastq.gz" for mate in (1, 2)]
             if all(has_data(destination) for destination in destinations):
                 print(f"{accession} ({sample}): skipping existing FASTQ pair", flush=True)
@@ -206,32 +278,38 @@ def download_examples(output, threads, batch=1):
                     results = list(executor.map(process_run, runs))
             failed_runs = [result for result in results if result is not None]
 
-        report_tmp = work_dir / FAILED_SAMPLES_FILE
-        with report_tmp.open("w", encoding="utf-8", newline="") as target:
-            report = csv.writer(target, delimiter="\t", lineterminator="\n")
-            report.writerow(FAILED_SAMPLES_HEADER)
-            report.writerows(failed_runs)
-        report_tmp.replace(output / FAILED_SAMPLES_FILE)
-        return len(EXAMPLE_RUNS), failed_runs
+        report_path = output / FAILED_SAMPLES_FILE
+        if failed_runs:
+            report_tmp = work_dir / FAILED_SAMPLES_FILE
+            with report_tmp.open("w", encoding="utf-8", newline="") as target:
+                report = csv.writer(target, delimiter="\t", lineterminator="\n")
+                report.writerow(FAILED_SAMPLES_HEADER)
+                report.writerows(failed_runs)
+            report_tmp.replace(report_path)
+        else:
+            report_path.unlink(missing_ok=True)
+        return len(selected_runs), failed_runs
     finally:
         lock.rmdir()
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Download the 10 paired-end IOBRpy example samples from SRA (PRJNA1161405).",
+        description="Download paired-end FASTQ files from SRA. Defaults to the 10 IOBRpy example samples (PRJNA1161405).",
         epilog=("Requires SRA Toolkit on PATH. Uses pigz when available, or Python gzip. "
                 "Skips existing FASTQ pairs and validates SRA archives before conversion. "
                 "Re-downloads invalid cached archives. "
                 "Allow space for the output and each concurrent sample's temporary files. "
                 f"Retries failed SRA downloads up to {MAX_DOWNLOAD_RETRIES} times. "
-                f"Writes {FAILED_SAMPLES_FILE} in the output directory."),
+                f"Writes {FAILED_SAMPLES_FILE} in the output directory when samples fail."),
     )
     parser.add_argument("-o", "--output", required=True, type=Path, help="Output directory for FASTQ files")
     parser.add_argument("-t", "--threads", type=int, default=4,
                         help="Threads per sample for fasterq-dump and pigz (default: %(default)s)")
     parser.add_argument("-b", "--batch", type=int, default=1,
                         help="Maximum samples to download and convert concurrently (default: %(default)s)")
+    parser.add_argument("--manifest", type=Path, metavar="FILE",
+                        help="CSV, TSV, or TXT with sample_name and srr_accession in either order (header optional)")
     args = parser.parse_args()
     if args.threads < 1:
         parser.error("--threads must be at least 1")
@@ -240,8 +318,14 @@ def main():
 
     try:
         output = args.output.resolve()
-        total, failed_runs = download_examples(output, args.threads, args.batch)
-    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        selected_runs = EXAMPLE_RUNS
+        if args.manifest is not None:
+            manifest = args.manifest.resolve()
+            if manifest == (output / FAILED_SAMPLES_FILE).resolve():
+                raise ValueError(f"--manifest must be separate from the generated {FAILED_SAMPLES_FILE}")
+            selected_runs = read_manifest(manifest)
+        total, failed_runs = download_examples(output, args.threads, args.batch, selected_runs)
+    except (OSError, RuntimeError, ValueError, csv.Error, subprocess.CalledProcessError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

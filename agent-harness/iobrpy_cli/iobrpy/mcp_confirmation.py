@@ -66,30 +66,30 @@ def _command_agent_reasoning_rules(
         ]
     if command_name == "tme_profile":
         return [
-            "Prefer `tme_profile` when the user has a TPM-like matrix and wants the standard downstream bundle, not just one method.",
+            "Prefer `tme_profile` when the user has verified linear gene TPM and wants the standard downstream bundle, not just one method.",
             "Do not suggest `tme_profile` if the user explicitly wants only one downstream method such as CIBERSORT, EPIC, or LR_cal.",
             "Treat it as the TPM-to-TME wrapper, not as a path-parsing or FASTQ-entrypoint command.",
-            "If the current TPM-like matrix looks unusable, roll back to existing Salmon or STAR outputs, regenerate TPM, and run log2_eset before retrying downstream analysis.",
+            "Use linear gene TPM. The wrapper prepares its own logged inputs. Confirm before any recovery.",
         ]
     if command_name in {"cibersort", "quantiseq", "epic", "mcpcounter", "estimate", "IPS"}:
         return [
             f"Keep `{command_name}` visible when the user explicitly wants this method rather than the broader `tme_profile` bundle.",
             "Use a detected TPM-like matrix as input rather than a directory path or raw FASTQ root.",
             "If the user wants several TME methods together, `tme_profile` is usually the cleaner recommendation.",
-            "If the current TPM-like matrix fails, prefer regenerating standardized TPM from Salmon or STAR outputs and then applying log2_eset before retrying this downstream method.",
+            "Check the original workflow. For runall use linear TPM for EPIC, quanTIseq and CIBERSORT, and log2(TPM+1) for ESTIMATE, MCPcounter, IPS and signature scoring. Confirm before recovery.",
         ]
     if command_name == "LR_cal":
         return [
             "Treat `LR_cal` as the ligand-receptor branch on top of a ready TPM-like matrix, not as a quantification or deconvolution command.",
             "If ligand-receptor outputs already exist, prefer interpretation or explicit rerun reasoning instead of blindly recommending another LR_cal execution.",
-            "If the current TPM-like matrix fails, prefer regenerating standardized TPM from Salmon or STAR outputs and then applying log2_eset before retrying LR_cal.",
+            "Use linear TPM for LR_cal. Confirm before recovery.",
         ]
     if command_name == "bayesprism":
         return [
             "Treat `bayesprism` as the optional Bayesian deconvolution branch outside the default six-method bundle.",
             "Default to IOBRpy's bundled reference behavior unless the user explicitly wants to override it with a custom single-cell reference.",
-            "Use a detected TPM-like matrix as the bulk input and explain that BayesPrism writes its own dedicated output directory.",
-            "If the current TPM-like matrix fails, first try regenerating standardized TPM from detected Salmon or STAR outputs and run log2_eset before considering a custom single-cell reference override.",
+            "Use reference-compatible bulk counts as input and explain that BayesPrism writes its own dedicated output directory.",
+            "Verify gene overlap and identifiers before changing the reference or retrying.",
         ]
     if command_name in _host.CLUSTERING_COMMANDS:
         return [
@@ -144,11 +144,11 @@ def _command_detected_input_story(command_name: str, existing_input_candidates: 
         )
     if command_name == "bayesprism":
         return (
-            "The most likely bulk input is the detected TPM-like matrix below; BayesPrism can use IOBRpy's bundled reference by default, and a custom single-cell reference is only needed when overriding it."
+            "Verify reference-compatible bulk counts before running. BayesPrism can use IOBRpy's bundled reference by default, and a custom single-cell reference is only needed when overriding it."
         )
     if command_name in {"tme_profile"} | _host.DOWNSTREAM_SINGLE_METHOD_COMMANDS:
         return (
-            "The most likely direct input is the detected TPM-like matrix below. Use it as the concrete bulk-expression handoff instead of referring vaguely to a directory."
+            "Verify the matrix units and transformation history for this command before choosing an input."
         )
     if command_name in {"tme_cluster", "nmf"}:
         return (
@@ -226,7 +226,7 @@ def _command_execution_guardrails(
         ]
     if command_name == "tme_profile":
         return [
-            "Use `tme_profile` only with a concrete TPM-like matrix file, not with a directory path or raw FASTQ root.",
+            "Use `tme_profile` only with a concrete linear gene TPM matrix file, not with a directory path or raw FASTQ root.",
             "Prefer standalone methods when the user explicitly asks for only one downstream output.",
             "Create or verify the output directory before execution, because the bundled workflow writes several downstream subdirectories.",
         ]
@@ -267,13 +267,13 @@ def _command_execution_guardrails(
         ]
     if command_name == "LR_cal":
         return [
-            "Use a TPM-like matrix as input, not a deconvolution matrix or clustering table.",
+            "Use linear TPM, checking the generation log before selecting the file.",
             "If LR outputs already exist, prefer interpretation or explicit rerun reasoning before launching another LR_cal run.",
             "Keep cancer-type context visible when it materially changes ligand-receptor scoring interpretation.",
         ]
     if command_name == "bayesprism":
         return [
-            "Use a TPM-like matrix as the bulk input rather than a directory path.",
+            "Use bulk counts compatible with the reference. Do not substitute TPM or logged expression.",
             "Default to IOBRpy's bundled reference unless the user explicitly wants to override it with a custom single-cell reference.",
             "Create or verify the dedicated output directory before execution.",
         ]
@@ -453,12 +453,12 @@ def _command_pre_execution_questions(
             {
                 "id": "confirm_tme_profile_matrix",
                 "question": (
-                    "Which detected TPM-like matrix should feed tme_profile, and do you want the full downstream bundle rather than only one method?"
+                    "Which verified linear gene TPM matrix should feed tme_profile, and do you want the full downstream bundle rather than only one method?"
                 ),
                 "why_ask_now": (
                     "tme_profile needs a concrete matrix file and should not be used when the user really wants only one downstream method."
                 ),
-                "recommended_default": "Use the clearest detected TPM-like matrix when the user wants the standard downstream bundle.",
+                "recommended_default": "Confirm linear gene TPM from the generation record before selecting the standard bundle.",
             }
         ]
     if command_name == "bayesprism":

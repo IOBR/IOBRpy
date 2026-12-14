@@ -11,12 +11,6 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 from . import pipeline_map as _host
 
 
-def _has_salmon_tpm_like_evidence(strong_evidence: Dict[str, List[str]]) -> bool:
-    for evidence in strong_evidence.get("salmon_merge", []):
-        if "tpm" in evidence.lower():
-            return True
-    return False
-
 def _localized_group_value(group: Dict[str, Any], key: str, language: str = "en") -> str:
     if language == "zh":
         return group.get(f"{key}_zh", group.get(key, ""))
@@ -81,8 +75,6 @@ def _workflow_checklist(
         pending_stage_labels_zh = _host._ordered_labels(pending_stage_ids, stage_index, language="zh")
 
         checked = bool(matched_stage_ids or matched_external_hint_ids)
-        if group["id"] == "tpm_matrix_ready" and _has_salmon_tpm_like_evidence(strong_evidence):
-            checked = True
 
         status = "completed" if checked else "pending"
         if group["id"] == "immune_deconvolution":
@@ -596,11 +588,11 @@ def _missing_downstream_analysis_suggestions(
                     missing_analysis_labels=[bayes_label],
                     missing_analysis_labels_zh=[bayes_label],
                     notes_zh=[
-                        "如果不使用自定义单细胞参考，只需要确认 input、output 和 threads。",
+                        "先核实与参考基因匹配的原始计数矩阵，再确认输出路径和线程数。请勿直接复用 TPM。",
                         "如果使用自定义单细胞参考，需要同时确认 sc_dat、cell_state_labels、cell_type_labels 和 key。",
                     ],
                     notes=[
-                        "If you are not using a custom single-cell reference, only confirm input, output, and threads.",
+                        "Verify reference-compatible bulk counts, output and threads. Do not substitute TPM.",
                         "If you use a custom single-cell reference, confirm sc_dat, cell_state_labels, cell_type_labels, and key together.",
                     ],
                 )
@@ -827,11 +819,11 @@ def _agent_fallback_payload(
     recommended = bool(reason_ids)
     summary = (
         "Use agent fallback investigation when map still appears to miss existing outputs, especially after the automatic scan retry. "
-        "Search targeted subdirectories, inspect a few candidate file headers, and separate findings into confirmed IOBRpy results, agent-inferred existing results, and external-tool results."
+        "Search targeted subdirectories, inspect a few candidate file headers, and separate findings into content-compatible results, agent-inferred existing results, and external-tool results."
     )
     summary_zh = (
         "当 map 在自动重扫后仍然看起来漏掉已有结果时，使用 agent 的兜底调查模式。"
-        "对目标子目录做定向搜索，抽样查看候选文件头部，并把发现分成 IOBRpy 已确认结果、Agent 推断的已有结果、外部工具结果 三类。"
+        "对目标子目录做定向搜索，抽样查看候选文件头部，并把发现分成内容匹配的结果、Agent 推断的已有结果、外部工具结果 三类。"
     )
 
     return {
@@ -851,13 +843,13 @@ def _agent_fallback_payload(
         ],
         "actions": [
             "Search the path for target-specific search_terms and filename_patterns instead of relying only on the checklist negative result",
-            "Preview a few candidate files to decide whether they are native IOBRpy outputs, nonstandard existing results, or external-tool results",
-            "Report findings under the three result buckets without mixing inferred or external results into the confirmed IOBRpy bucket",
+            "Preview candidate files to verify their role and check linked execution records before attributing any producer",
+            "Report findings under the three result buckets without mixing inferred or external results into the content-compatible bucket",
         ],
         "actions_zh": [
             "不要只依赖 checklist 的未完成结论，而是按 investigation_targets 里的 search_terms 和 filename_patterns 去定向搜索",
-            "抽样预览几个候选文件，判断它们属于 IOBRpy 原生输出、非标准已有结果，还是外部工具结果",
-            "汇报时严格使用三类结果桶，不要把推断结果或外部结果混进 IOBRpy 已确认结果里",
+            "预览候选文件并核实其用途，结合对应运行记录判断生成工具",
+            "汇报时严格使用三类结果桶，不要把推断结果或外部结果混进内容匹配的结果里",
         ],
         "result_buckets": list(_host._AGENT_FALLBACK_RESULT_BUCKETS),
         "investigation_targets": _agent_fallback_targets(workflow_checklist, function_detections),

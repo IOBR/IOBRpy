@@ -20,7 +20,9 @@ not hard-coded special cases.
 
 ## Comparison Contract
 
-Define the comparison before testing:
+Complete the [study-design review](study-design-review.md) and obtain confirmation before
+running tests or fitting inferential models. Use this contract to capture the proposed and
+confirmed analysis:
 
 ```text
 question:
@@ -37,6 +39,8 @@ feature scope and selection rule:
 primary test/model:
 effect size and interval:
 multiple-testing family and correction:
+signal-to-indicator mapping, redundancy rules, and eligible representatives, if applicable:
+partial conjunction directions, joint correction family, and threshold, if applicable:
 required figures: boxplot + heatmap
 ```
 
@@ -48,6 +52,11 @@ Do not assume all levels should be compared. Use user-specified contrasts when p
 the user requests a general comparison, propose scientifically meaningful contrasts from
 the verified metadata and record the final contrast list. Preserve group labels exactly;
 make syntactically safe copies only inside code when a library requires them.
+
+When multiple indicators could support the same biological signal, use
+[signal-robustness.md](signal-robustness.md) to plan the directional partial conjunction test
+and sensitivity checks before fitting. Deliver its summary table and link it to the
+feature-by-contrast statistics, recording the raw one-sided inputs to each joint test.
 
 ## Supported Designs
 
@@ -71,8 +80,9 @@ estimand. State the reason for the selected model.
    rules before merging.
 2. Normalize sample IDs only through an explicit, reversible mapping. Write the mapping and
    all join losses.
-3. Build one analysis-ready table with one row per true analysis unit. Detect duplicate
-   sample/subject rows, unintended many-to-many joins, missing groups, and empty levels.
+3. Build an analysis-ready table at the observation level required by the model. Preserve
+   verified subject IDs for paired or repeated observations. Detect duplicate observation
+   keys, unintended many-to-many joins, missing groups, and empty levels.
 4. Separate feature columns from IDs, labels, fit metrics, P values, uncertainty columns,
    and method diagnostics.
 5. Preserve the method's native analysis scale. Use a transformation only when justified

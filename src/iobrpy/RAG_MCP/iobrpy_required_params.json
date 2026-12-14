@@ -561,7 +561,7 @@
     },
     "optional_defaults": {
       "perm": 100,
-      "QN": true,
+      "QN": false,
       "absolute": false,
       "abs_method": "sig.score",
       "threads": 1
@@ -1942,8 +1942,8 @@
     ],
     "param_hints": {
       "input": {
-        "zh": "TPM 矩阵（基因×样本）。",
-        "en": "TPM matrix (genes × samples)."
+        "zh": "未取对数的 TPM 矩阵（基因×样本）。流程会为 ESTIMATE 和 MCP-counter 计算 log2(TPM + 1)。",
+        "en": "Linear TPM matrix (genes × samples). The workflow computes log2(TPM + 1) for ESTIMATE and MCP-counter."
       },
       "output": {
         "zh": "一体化 TME 分析输出目录。",
@@ -1990,20 +1990,20 @@
     ],
     "param_hints": {
       "input": {
-        "zh": "bulk 表达矩阵（基因×样本）。",
-        "en": "Bulk expression matrix (genes × samples)."
+        "zh": "与参考基因匹配的 bulk 计数矩阵（基因×样本）。",
+        "en": "Reference-compatible bulk count matrix (genes × samples)."
       },
       "output": {
         "zh": "BayesPrism 结果输出目录。",
         "en": "Output directory for BayesPrism results."
       },
       "threads": {
-        "zh": "BayesPrism 使用的 CPU 核数。",
-        "en": "Number of CPU cores for BayesPrism."
+        "zh": "BayesPrism 各阶段（包括矩阵解析）可用的 CPU 核数上限。",
+        "en": "Maximum CPU cores per BayesPrism stage, including matrix parsing."
       },
       "sc_dat": {
-        "zh": "自定义单细胞参考矩阵（基因×细胞）。",
-        "en": "Custom single-cell reference matrix (genes × cells)."
+        "zh": "自定义单细胞参考矩阵（细胞×基因），支持 CSV、TSV 及其 gzip 压缩文件。",
+        "en": "Custom single-cell reference matrix (cells × genes), in CSV, TSV or gzip-compressed form."
       },
       "cell_state_labels": {
         "zh": "与 sc_dat 细胞顺序一致的 cell state 标签文件。",

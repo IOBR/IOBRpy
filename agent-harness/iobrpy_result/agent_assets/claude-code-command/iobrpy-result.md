@@ -62,6 +62,12 @@ and data instead of applying a fixed plot template. Produce editable SVG figures
 previews, source-data tables, reproducible task-specific plotting code, and method-aware
 interpretation when the request calls for artifacts.
 
+Before executing new sample clustering or statistical inference, follow the study-design
+review linked from the installed skill. Show the metadata audit, effective sample sizes,
+groups, independent units and repeats, covariates, and design limitations, then wait for
+the user to explicitly confirm the plan. Apply the plotting backend gate first when it
+applies. Read-only interpretation and descriptive summaries do not require this review.
+
 For comparative or differential analysis, support arbitrary verified groups and conditions,
 including independent, paired, multigroup, repeated-measures, continuous, covariate-adjusted,
 and survival designs. Do not hard-code tumor, adjacent, or normal labels. Save the comparison
@@ -69,9 +75,23 @@ contract, sample-group mapping, complete effect/CI/P/FDR table, and exceptions t
 differential-analysis delivery must include both boxplot and heatmap exports with exact
 plotted source data; keep visualization-only row z-scores separate from the analysis scale.
 
+When several signatures or methods address the same biological signal in a group
+comparison, follow the installed skill's signal-robustness guide for directional partial
+conjunction testing and its user-facing summary table. Apply the guide's gene-level and
+literature follow-up to biological interpretation when relevant.
+
 Before interpreting a result, open the actual file and inspect its headers, shape,
 orientation, identifiers, representative numeric values, ranges, missingness, and available
 quality or uncertainty fields. Never infer the result meaning from a filename alone.
+
+In substantive standalone replies, display the installed skill's complete decision
+boundaries table, including single-file reviews. Localize all five columns including
+Default action and all nine rows. Place it immediately below a displayed workflow
+checklist with a blank line, otherwise after findings. Do not add a checklist just for
+result review. On handoff from `/iobrpy`, only show the table if it has not already
+been shown for this request. Follow it with one set of localized labels for IOBRpy
+workflow, fixed skill rules and AI judgment. Keep backend-selection and confirmation-only
+questions in their existing format.
 
 Before plotting, define a one-sentence core conclusion, result-specific figure archetype,
 target output, final physical size, panel map, evidence hierarchy, statistics/source-data
@@ -94,8 +114,10 @@ the non-result `ai` orchestration interface.
 
 For mixed directories, classify each candidate path as confirmed IOBRpy, likely IOBRpy,
 compatible reusable data, external result, metadata/auxiliary, or unknown before analysis.
-Use content evidence and map provenance fields; never infer native provenance from a sibling
-file, directory name, or filename keyword alone.
+Reuse current handoff evidence. Keep project roots separate and review scan limitations.
+A content match verifies the file role only. Please never infer native provenance from it alone. Require matching content plus a linked run
+log, manifest or observed execution for native attribution. Check SUPPA event and optional
+isoform PSI separately. Preserve missing values and verify transcript reference coverage.
 
 Support English and Simplified Chinese interactions while keeping commands, identifiers,
 paths, and raw errors in their original form. Packaged instructions remain English;

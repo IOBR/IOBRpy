@@ -21,7 +21,7 @@ What this revision does (key points):
 - Output layout:
     01-qc/                 # fastp outputs
     02-salmon/ or 02-star/ # quantification / align counts
-    03-tpm/                # unified TPM matrix (tpm_matrix.csv)
+    03-tpm/                # linear TPM and log2(TPM + 1) in tpm_matrix.csv
     04-signatures/         # calculate_sig_score outputs
     05-tme/                # deconvolution outputs (+ deconvo_merged.csv)
     06-LR_cal/             # LR_cal outputs (renamed from 07-LR_cal)
@@ -32,6 +32,7 @@ import argparse
 import shlex
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Dict, List, Optional, Tuple
 import sys
 
@@ -49,6 +50,8 @@ METHOD_SECTIONS = {
     "LR_cal",
     "trust4",
 }
+
+LINEAR_TPM_METHODS = {"cibersort", "quantiseq", "epic"}
 
 # --------------------- Utilities ---------------------
 
@@ -110,7 +113,7 @@ def _parse_passthrough_blocks(tokens: List[str]) -> Dict[str, List[str]]:
         if cur is not None:
             ntok = _normalize_flag_token(tok)
             blocks[cur].append(ntok)
-            expect_value = ntok.startswith("--")
+            expect_value = ntok.startswith("--") and ntok not in {"--arrays", "--tumor", "--scale_mrna"}
         else:
             expect_value = False
     return blocks
@@ -292,6 +295,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     d_tcrbcr   = outdir / "07-TCRBCR"
     d_salmon   = outdir / "02-salmon"
     d_star     = outdir / "02-star"
+    linear_tpm = d_tpm / ("prepare_salmon.csv" if ns.mode == "salmon" else "count2tpm.csv")
+    tpm_matrix = d_tpm / "tpm_matrix.csv"
     # Create common directories (shared across modes)
     for d in [d_fastp, d_tpm, d_sigscore, d_deconv, d_lrcal, d_tcrbcr]:
         _ensure_dir(d)
@@ -403,35 +408,19 @@ def main(argv: Optional[List[str]] = None) -> None:
             print("[ERROR] Cannot find merged Salmon TPM in '02-salmon/' (pattern '*_salmon_tpm.tsv*').")
             sys.exit(2)
 
-        # 4a) prepare_salmon -> 03-tpm/prepare_salmon.csv, then log2_eset -> 03-tpm/tpm_matrix.csv
-        prep_csv   = d_tpm / "prepare_salmon.csv"
-        tpm_matrix = d_tpm / "tpm_matrix.csv"
-
-        if ns.resume and _nonempty(tpm_matrix):
-            # If final log2'ed matrix exists, skip both steps.
-            print("[resume] prepare_salmon + log2_eset skipped.")
+        # 4a) prepare_salmon -> 03-tpm/prepare_salmon.csv
+        if ns.resume and _nonempty(linear_tpm):
+            print("[resume] prepare_salmon skipped.")
         else:
-            # Run prepare_salmon only if the intermediate is missing (resume-friendly).
-            if not (ns.resume and _nonempty(prep_csv)):
-                cmd = ["iobrpy", "prepare_salmon",
-                       "--input", str(merged_salmon_tpm),
-                       "--output", str(prep_csv)]
-                # Apply default return_feature only if user didn't provide one
-                ps_args = blocks.get("prepare_salmon") or []
-                if not any(a.startswith("--return_feature") for a in ps_args):
-                    cmd += ["--return_feature", "symbol"]
-                _append_passthrough(cmd, blocks, "prepare_salmon")
-                # Default: invoke --remove_version unless user already set it
-                if not any(a.startswith("--remove_version") for a in ps_args):
-                    cmd.append("--remove_version")
-                rc = _run(cmd, dry=ns.dry_run)
-                if rc != 0:
-                    sys.exit(rc)
-
-            # Always ensure final matrix is log2(x+1) from the intermediate.
-            cmd = ["iobrpy", "log2_eset",
-                   "-i", str(prep_csv),
-                   "-o", str(tpm_matrix)]
+            cmd = ["iobrpy", "prepare_salmon",
+                   "--input", str(merged_salmon_tpm),
+                   "--output", str(linear_tpm)]
+            ps_args = blocks.get("prepare_salmon") or []
+            if not any(a.startswith("--return_feature") for a in ps_args):
+                cmd += ["--return_feature", "symbol"]
+            _append_passthrough(cmd, blocks, "prepare_salmon")
+            if not any(a.startswith("--remove_version") for a in ps_args):
+                cmd.append("--remove_version")
             rc = _run(cmd, dry=ns.dry_run)
             if rc != 0:
                 sys.exit(rc)
@@ -478,37 +467,31 @@ def main(argv: Optional[List[str]] = None) -> None:
             print("[ERROR] Cannot find merged STAR ReadsPerGene in '02-star/' (pattern '*_star_ReadsPerGene.tsv*').")
             sys.exit(2)
 
-        # 4b) count2tpm -> 03-tpm/count2tpm.csv, then log2_eset -> 03-tpm/tpm_matrix.csv
-        prep_csv   = d_tpm / "count2tpm.csv"
-        tpm_matrix = d_tpm / "tpm_matrix.csv"
-
-        if ns.resume and _nonempty(tpm_matrix):
-            print("[resume] count2tpm + log2_eset skipped.")
+        # 4b) count2tpm -> 03-tpm/count2tpm.csv
+        if ns.resume and _nonempty(linear_tpm):
+            print("[resume] count2tpm skipped.")
         else:
-            # Run count2tpm only if the intermediate is missing (resume-friendly).
-            if not (ns.resume and _nonempty(prep_csv)):
-                cmd = ["iobrpy", "count2tpm",
-                       "--input", str(merged_star_counts),
-                       "--output", str(prep_csv),
-                       "--idtype", "ensembl",
-                       "--org", "hsa",
-                       "--source", "local"]
-                # Default: invoke --remove_version unless user already set it
-                c2_args = blocks.get("count2tpm") or []
-                if not any(a.startswith("--remove_version") for a in c2_args):
-                    cmd.append("--remove_version")
-                _append_passthrough(cmd, blocks, "count2tpm")
-                rc = _run(cmd, dry=ns.dry_run)
-                if rc != 0:
-                    sys.exit(rc)
-
-            # Always ensure final matrix is log2(x+1) from the intermediate.
-            cmd = ["iobrpy", "log2_eset",
-                   "-i", str(prep_csv),
-                   "-o", str(tpm_matrix)]
+            cmd = ["iobrpy", "count2tpm",
+                   "--input", str(merged_star_counts),
+                   "--output", str(linear_tpm),
+                   "--idtype", "ensembl",
+                   "--org", "hsa",
+                   "--source", "local"]
+            c2_args = blocks.get("count2tpm") or []
+            if not any(a.startswith("--remove_version") for a in c2_args):
+                cmd.append("--remove_version")
+            _append_passthrough(cmd, blocks, "count2tpm")
             rc = _run(cmd, dry=ns.dry_run)
             if rc != 0:
                 sys.exit(rc)
+
+    if ns.resume and _nonempty(tpm_matrix):
+        print("[resume] log2_eset skipped.")
+    else:
+        cmd = ["iobrpy", "log2_eset", "-i", str(linear_tpm), "-o", str(tpm_matrix)]
+        rc = _run(cmd, dry=ns.dry_run)
+        if rc != 0:
+            sys.exit(rc)
 
     # 5) calculate_sig_score -> 04-signatures/
     sig_out = d_sigscore / "calculate_sig_score.csv"
@@ -538,47 +521,64 @@ def main(argv: Optional[List[str]] = None) -> None:
     if not _nonempty(tpm_matrix):
         print("[ERROR] TPM matrix missing. Abort before deconvolution.")
         sys.exit(2)
+    if not ns.dry_run and not _nonempty(linear_tpm):
+        print(f"[ERROR] Linear TPM matrix missing: {linear_tpm}")
+        sys.exit(2)
 
     produced: List[Path] = []
+    tme_recomputed = False
     for m in ["cibersort", "IPS", "estimate", "mcpcounter", "quantiseq", "epic"]:
         out_file = d_deconv / f"{m}_results.csv"
-        if ns.resume and _nonempty(out_file):
+        uses_linear_tpm = m in LINEAR_TPM_METHODS
+        input_path = linear_tpm if uses_linear_tpm else tpm_matrix
+        done_flag = d_deconv / f".{m}.linear_tpm.done"
+        # Legacy result files used the log2 matrix and lack this marker.
+        can_resume = ns.resume and _nonempty(out_file)
+        if can_resume and uses_linear_tpm:
+            can_resume = (_nonempty(done_flag) and _nonempty(linear_tpm)
+                          and done_flag.stat().st_mtime_ns >= linear_tpm.stat().st_mtime_ns)
+        if can_resume:
             print(f"[resume] {m} skipped.")
             produced.append(out_file)
             continue
 
+        cmd = ["iobrpy", m, "--input", str(input_path), "--output", str(out_file)]
         if m == "cibersort":
-            cmd = ["iobrpy", "cibersort", "--input", str(tpm_matrix), "--output", str(out_file),
-                   "--threads", str(threads)]
-        elif m == "IPS":
-            cmd = ["iobrpy", "IPS", "--input", str(tpm_matrix), "--output", str(out_file)]
+            cmd += ["--threads", str(threads)]
         elif m == "estimate":
-            cmd = ["iobrpy", "estimate", "--input", str(tpm_matrix), "--platform", "affymetrix", "--output", str(out_file)]
+            cmd += ["--platform", "affymetrix"]
         elif m == "mcpcounter":
-            cmd = ["iobrpy", "mcpcounter", "--input", str(tpm_matrix), "--features", "HUGO_symbols", "--output", str(out_file)]
+            cmd += ["--features", "HUGO_symbols"]
         elif m == "quantiseq":
-            cmd = ["iobrpy", "quantiseq", "--input", str(tpm_matrix), "--output", str(out_file)]
-            # Defaults: enable arrays/tumor/scale_mrna unless user set them explicitly
+            # Keep tumor and mRNA scaling enabled by default. Array mode is opt-in.
             q_args = blocks.get("quantiseq") or []
-            if not any(a == "--arrays" for a in q_args):
-                cmd.append("--arrays")
             if not any(a == "--tumor" for a in q_args):
                 cmd.append("--tumor")
             if not any(a.startswith("--scale_mrna") for a in q_args) and not any(a.startswith("--mRNAscale") for a in q_args):
                 cmd.append("--scale_mrna")
-        else:
-            cmd = ["iobrpy", "epic", "--input", str(tpm_matrix), "--reference", "TRef", "--output", str(out_file)]
+        elif m == "epic":
+            cmd += ["--reference", "TRef"]
 
         _append_passthrough(cmd, blocks, m)
+        if uses_linear_tpm and not ns.dry_run:
+            done_flag.unlink(missing_ok=True)
         rc = _run(cmd, dry=ns.dry_run)
         if rc != 0:
             sys.exit(rc)
+        if uses_linear_tpm and not ns.dry_run:
+            done_flag.write_text("done\n", encoding="utf-8")
         produced.append(out_file)
+        tme_recomputed = True
 
     # 7) Merge deconvolution results -> 05-tme/deconvo_merged.csv
     merged_wide_path = d_deconv / "deconvo_merged.csv"
 
-    if ns.resume and _nonempty(merged_wide_path):
+    if ns.dry_run:
+        print("[dry-run] merge deconvolution skipped.")
+    elif ns.resume and not tme_recomputed and _nonempty(merged_wide_path) and all(
+        _nonempty(path) and path.stat().st_mtime_ns <= merged_wide_path.stat().st_mtime_ns
+        for path in produced
+    ):
         print("[resume] merge deconvolution skipped.")
     else:
         if pd is None:
@@ -634,25 +634,36 @@ def main(argv: Optional[List[str]] = None) -> None:
 
             # Sort by ID and write the final wide table
             wide = wide.sort_values("ID").reset_index(drop=True)
-            wide.to_csv(merged_wide_path, index=False)
+            with TemporaryDirectory(dir=d_deconv) as tmp_dir:
+                staged_wide_path = Path(tmp_dir) / merged_wide_path.name
+                wide.to_csv(staged_wide_path, index=False)
+                staged_wide_path.replace(merged_wide_path)
             print(f"[ok] merged deconvolution -> {merged_wide_path}")
 
     # 8) LR_cal -> 06-LR_cal/
     lr_out = d_lrcal / "lr_cal.csv"
-    if ns.resume and _nonempty(lr_out):
+    # Older runall outputs were computed from an already logged matrix.
+    lr_done = d_lrcal / ".LR_cal.linear_tpm.done"
+    if (ns.resume and _nonempty(lr_out) and _nonempty(lr_done) and _nonempty(linear_tpm)
+            and lr_done.read_text(encoding="utf-8").strip() == linear_tpm.name
+            and lr_done.stat().st_mtime_ns >= lr_out.stat().st_mtime_ns >= linear_tpm.stat().st_mtime_ns):
         print("[resume] LR_cal skipped.")
     else:
         cmd = ["iobrpy", "LR_cal",
-               "--input", str(tpm_matrix),
+               "--input", str(linear_tpm),
                "--output", str(lr_out),
                "--data_type", "tpm",
                "--id_type", "symbol",
                "--cancer_type", "pancan",
                "--verbose"]
         _append_passthrough(cmd, blocks, "LR_cal")
+        if not ns.dry_run:
+            lr_done.unlink(missing_ok=True)
         rc = _run(cmd, dry=ns.dry_run)
         if rc != 0:
             sys.exit(rc)
+        if not ns.dry_run:
+            lr_done.write_text(linear_tpm.name + "\n", encoding="utf-8")
     # 9) TRUST4 TCR/BCR repertoire -> 07-TCRBCR/
     tcrbcr_done_flag = d_tcrbcr / ".trust4.done"
     if ns.mode == "star":

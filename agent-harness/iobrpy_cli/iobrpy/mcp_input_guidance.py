@@ -9,6 +9,22 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import mcp_server as _host
+from .pipeline_map_render import _logged_tpm_candidate
+
+
+_LINEAR_TPM = {"epic", "cibersort", "quantiseq", "LR_cal", "tme_profile"}
+_RUNALL_LOG_TPM = {"estimate", "mcpcounter", "IPS", "calculate_sig_score"}
+
+
+def _compatible_matrix_path(command: str, value: str) -> bool:
+    path = Path(value.replace("\\", "/").lower())
+    if "transcript" in path.name or "merged_salmon_tpm" in path.name:
+        return False
+    if command in _LINEAR_TPM | {"log2_eset"}:
+        return not _logged_tpm_candidate(value)
+    if command in {"estimate", "mcpcounter"}:
+        return path.name not in {"prepare_salmon.csv", "count2tpm.csv"}
+    return True
 
 
 def _extract_command_name_from_invocation(text: str) -> Optional[str]:
@@ -203,6 +219,10 @@ def _command_existing_input_candidates(command_name: str, map_payload: Dict[str,
             label=label,
             why_it_matches=why_it_matches,
         )
+        if candidate and item_id == "tpm_matrix_ready":
+            candidate["paths"] = [p for p in candidate["paths"] if _compatible_matrix_path(command_name, p)]
+            if not candidate["paths"]:
+                return
         if candidate:
             if extras:
                 candidate.update(extras)
@@ -236,22 +256,11 @@ def _command_existing_input_candidates(command_name: str, map_payload: Dict[str,
             "These merged Salmon outputs are the most likely direct inputs for prepare_salmon before downstream TPM use.",
         )
 
-    if command_name in {
-        "calculate_sig_score",
-        "cibersort",
-        "quantiseq",
-        "epic",
-        "mcpcounter",
-        "estimate",
-        "IPS",
-        "LR_cal",
-        "bayesprism",
-        "tme_profile",
-    } | _host.MATRIX_PREPARATION_COMMANDS:
+    if command_name in _LINEAR_TPM | _RUNALL_LOG_TPM | _host.MATRIX_PREPARATION_COMMANDS:
         add(
             "tpm_matrix_ready",
             "Detected TPM-like matrix candidates",
-            "These are the most likely bulk-expression inputs that can feed this downstream command directly.",
+            "Check gene-level units and transformation history against the command before selecting an input. A file name alone does not establish scale.",
         )
 
     if command_name in {"tme_cluster", "nmf"}:
@@ -437,157 +446,85 @@ def _downstream_recovery_paths_from_project_root(
         ),
     )
 
+    # These are runall-compatible proposals. Never execute a proposed rebuild on failure.
+    if command_name not in _LINEAR_TPM | _RUNALL_LOG_TPM:
+        return []
+    options = original_arguments or {}
+    if command_name == "LR_cal" and options.get("data_type") == "count":
+        return []
+    if command_name == "epic" and options.get("unlog"):
+        return []
+    scale = "log2(TPM+1)" if command_name in _RUNALL_LOG_TPM else "linear TPM"
     recovery_paths: List[Dict[str, Any]] = []
-    target_retry_arguments = _build_target_retry_arguments(
-        command_name,
-        tpm_paths["standardized_tpm"],
-        original_arguments=original_arguments,
-    )
+    for source, directory, matrix in (
+        ("salmon", salmon_dir, salmon_merged_matrix),
+        ("star", star_dir, star_merged_matrix),
+    ):
+        detected = matrix or directory
+        if detected is None:
+            continue
+        salmon = source == "salmon"
+        steps: List[Dict[str, Any]] = []
+        if matrix is None:
+            project = _guess_project_name_from_path(detected)
+            suffix = "_merged_salmon_tpm.tsv.gz" if salmon else ".STAR.count.tsv.gz"
+            matrix = detected / f"{project}{suffix}"
+            steps.append({
+                "command": "merge_salmon" if salmon else "merge_star_count",
+                "why": "Verify cohort membership before merging sample outputs.",
+                "suggested_arguments": {
+                    ("path_salmon" if salmon else "path"): str(detected), "project": project,
+                },
+                "expected_output": str(matrix),
+            })
 
-    if salmon_merged_matrix is not None or salmon_dir is not None:
-        project_name = _guess_project_name_from_path(salmon_merged_matrix or salmon_dir)
-        salmon_steps: List[Dict[str, Any]] = []
-        detected_paths: List[str] = []
-        if salmon_merged_matrix is not None:
-            detected_paths.append(str(salmon_merged_matrix))
-        elif salmon_dir is not None:
-            detected_paths.append(str(salmon_dir))
-
-        if salmon_merged_matrix is None and salmon_dir is not None:
-            inferred_merged = salmon_dir / f"{project_name}_merged_salmon_tpm.tsv.gz"
-            salmon_steps.append(
-                {
-                    "command": "merge_salmon",
-                    "why": "The current downstream matrix looks unusable, so first rebuild the merged Salmon TPM table from existing Salmon quantification outputs.",
-                    "suggested_arguments": {
-                        "path_salmon": str(salmon_dir),
-                        "project": project_name,
-                    },
-                    "expected_output": str(inferred_merged),
-                }
-            )
-            salmon_merged_matrix = inferred_merged
-
-        if salmon_merged_matrix is not None:
-            salmon_steps.append(
-                {
-                    "command": "prepare_salmon",
-                    "why": "Regenerate a clean TPM matrix from the merged Salmon table using IOBRpy's standard Salmon-to-TPM path.",
-                    "suggested_arguments": {
-                        "input": str(salmon_merged_matrix),
-                        "output": str(tpm_paths["salmon_intermediate"]),
-                        "return_feature": "symbol",
-                        "remove_version": True,
-                    },
-                    "expected_output": str(tpm_paths["salmon_intermediate"]),
-                }
-            )
-            salmon_steps.append(
-                {
-                    "command": "log2_eset",
-                    "why": "Standardize the regenerated TPM with log2(x+1), because downstream IOBRpy functions should consume the log2_eset output rather than the raw regenerated TPM.",
-                    "suggested_arguments": {
-                        "input": str(tpm_paths["salmon_intermediate"]),
-                        "output": str(tpm_paths["standardized_tpm"]),
-                    },
-                    "expected_output": str(tpm_paths["standardized_tpm"]),
-                }
-            )
-            retry_step: Dict[str, Any] = {
-                "command": command_name,
-                "why": "Retry the downstream command on the standardized log2_eset TPM output instead of the failing current matrix.",
-            }
-            if target_retry_arguments:
-                retry_step["suggested_arguments"] = target_retry_arguments
-            salmon_steps.append(retry_step)
-            recovery_paths.append(
-                {
-                    "id": f"{command_name}:salmon_regeneration",
-                    "title": f"Rebuild standardized TPM from Salmon outputs, then retry {command_name}",
-                    "preferred": True,
-                    "why_this_path_exists": (
-                        "Existing Salmon outputs were detected, so the safest rollback path is to regenerate TPM through prepare_salmon and then standardize it with log2_eset before retrying the downstream command."
-                    ),
-                    "detected_upstream_paths": detected_paths,
-                    "standardized_tpm_output": str(tpm_paths["standardized_tpm"]),
-                    "steps": salmon_steps,
-                }
-            )
-
-    if star_merged_matrix is not None or star_dir is not None:
-        project_name = _guess_project_name_from_path(star_merged_matrix or star_dir)
-        star_steps: List[Dict[str, Any]] = []
-        detected_paths: List[str] = []
-        if star_merged_matrix is not None:
-            detected_paths.append(str(star_merged_matrix))
-        elif star_dir is not None:
-            detected_paths.append(str(star_dir))
-
-        if star_merged_matrix is None and star_dir is not None:
-            inferred_merged = star_dir / f"{project_name}.STAR.count.tsv.gz"
-            star_steps.append(
-                {
-                    "command": "merge_star_count",
-                    "why": "The current downstream matrix looks unusable, so first merge the existing STAR outputs into one cohort count matrix.",
-                    "suggested_arguments": {
-                        "path": str(star_dir),
-                        "project": project_name,
-                    },
-                    "expected_output": str(inferred_merged),
-                }
-            )
-            star_merged_matrix = inferred_merged
-
-        if star_merged_matrix is not None:
-            star_steps.append(
-                {
-                    "command": "count2tpm",
-                    "why": "Convert the merged STAR count matrix back into TPM before retrying the downstream command.",
-                    "suggested_arguments": {
-                        "input": str(star_merged_matrix),
-                        "output": str(tpm_paths["star_intermediate"]),
-                        "idtype": "ensembl",
-                        "org": "hsa",
-                        "remove_version": True,
-                    },
-                    "expected_output": str(tpm_paths["star_intermediate"]),
-                }
-            )
-            star_steps.append(
-                {
-                    "command": "log2_eset",
-                    "why": "Standardize the regenerated TPM with log2(x+1), because downstream IOBRpy functions should consume the log2_eset output rather than the raw regenerated TPM.",
-                    "suggested_arguments": {
-                        "input": str(tpm_paths["star_intermediate"]),
-                        "output": str(tpm_paths["standardized_tpm"]),
-                    },
-                    "expected_output": str(tpm_paths["standardized_tpm"]),
-                }
-            )
-            retry_step = {
-                "command": command_name,
-                "why": "Retry the downstream command on the standardized log2_eset TPM output instead of the failing current matrix.",
-            }
-            if target_retry_arguments:
-                retry_step["suggested_arguments"] = target_retry_arguments
-            star_steps.append(retry_step)
-            recovery_paths.append(
-                {
-                    "id": f"{command_name}:star_regeneration",
-                    "title": f"Rebuild standardized TPM from STAR outputs, then retry {command_name}",
-                    "preferred": salmon_merged_matrix is None and salmon_dir is None,
-                    "why_this_path_exists": (
-                        "Existing STAR outputs were detected, so IOBRpy can roll back through count merging and TPM regeneration, then standardize the new TPM with log2_eset before retrying the downstream command."
-                    ),
-                    "detected_upstream_paths": detected_paths,
-                    "standardized_tpm_output": str(tpm_paths["standardized_tpm"]),
-                    "steps": star_steps,
-                }
-            )
-
+        target = tpm_paths[f"{source}_intermediate"]
+        annotation = {"return_feature": "symbol"} if salmon else {"idtype": "ensembl", "org": "hsa"}
+        steps.append({
+            "command": "prepare_salmon" if salmon else "count2tpm",
+            "why": "Confirm organism, gene identifiers and annotation before rebuilding linear TPM.",
+            "suggested_arguments": {
+                "input": str(matrix), "output": str(target), "remove_version": True, **annotation,
+            },
+            "expected_output": str(target),
+        })
+        if command_name in _RUNALL_LOG_TPM:
+            logged_target = tpm_paths["standardized_tpm"]
+            steps.append({
+                "command": "log2_eset",
+                "why": "Match the runall input scale. Transform verified linear TPM exactly once.",
+                "suggested_arguments": {"input": str(target), "output": str(logged_target)},
+                "expected_output": str(logged_target),
+            })
+            target = logged_target
+        retry = _build_target_retry_arguments(command_name, target, original_arguments) or {}
+        steps.append({
+            "command": command_name,
+            "why": f"Only after approval, retry using {scale}.",
+            "suggested_arguments": retry,
+        })
+        outputs = [step["expected_output"] for step in steps if "expected_output" in step]
+        if retry.get("output"):
+            outputs.append(str(retry["output"]))
+        recovery_paths.append({
+            "id": f"{command_name}:{source}_regeneration",
+            "title": f"Proposed {source} recovery for {command_name} ({scale})",
+            "preferred": False,
+            "requires_confirmation": True,
+            "input_scale": scale,
+            "existing_output_paths": [path for path in outputs if Path(path).exists()],
+            "why_this_path_exists": "Verify the source, sample set, scale and output destinations. Use fresh paths unless overwrite is explicitly approved.",
+            "detected_upstream_paths": [str(detected)],
+            "standardized_tpm_output": str(target),
+            "steps": steps,
+        })
+    if len(recovery_paths) == 1:
+        recovery_paths[0]["preferred"] = True
     return recovery_paths
 
 def _project_root_from_map_payload(map_payload: Dict[str, Any]) -> Optional[Path]:
+    if map_payload.get("scan", {}).get("stage_parent_count", 0) > 1:
+        return None
     path_value = map_payload.get("path")
     if not isinstance(path_value, str) or not path_value:
         return None
@@ -688,9 +625,8 @@ def _native_failure_classification(command_name: str, stdout: str, stderr: str) 
                 "retryable": True,
             }
     if command_name in _host.DOWNSTREAM_MATRIX_COMMANDS and (
-        "gene names" in combined
-        or "index" in combined
-        or "empty" in combined
+        "gene names do not match" in combined
+        or "empty expression matrix" in combined
         or "no identity" in combined
         or "zero-size array" in combined
     ):
@@ -717,23 +653,17 @@ def _native_failure_guidance(
         command_name,
         project_root,
         original_arguments=arguments,
-    )
+    ) if classification["id"] == "downstream_matrix_input_incompatible" else []
     host_instructions: List[str] = []
     if classification["id"] == "missing_output_directory":
-        host_instructions.append("Create the missing parent output directory, then retry the same native command.")
+        host_instructions.append("Confirm the destination before creating the missing directory and retrying the original command.")
     if recovery_paths:
         host_instructions.append(
-            "If the current TPM-like matrix appears unusable, follow the preferred upstream recovery path instead of stopping at the first downstream failure."
-        )
-        host_instructions.append(
-            "When regenerating TPM from Salmon or STAR outputs, run log2_eset on the regenerated TPM before retrying downstream functions."
-        )
-        host_instructions.append(
-            "After an upstream recovery path runs, report the generated_output_paths from auto_recovery so users can see the concrete regenerated files."
+            "These are proposals only. Confirm cohort, annotation, input_scale, new paths and explicit overwrite permission before any rebuild or retry."
         )
     if command_name == "bayesprism":
         host_instructions.append(
-            "Do not jump straight to demanding a custom single-cell reference if a standardized TPM regeneration path is still available from existing Salmon or STAR outputs."
+            "Check reference-compatible bulk counts, shared genes and identifiers. Do not substitute regenerated TPM or a log matrix."
         )
     return {
         "classification": classification,

@@ -1,4 +1,4 @@
 interface:
   display_name: "IOBRpy Result"
   short_description: "Compare, interpret, and visualize IOBRpy results"
-  default_prompt: "Use $iobrpy-result to classify these outputs, compare any verified sample groups with effect sizes and FDR, and deliver at least boxplot and heatmap views for differential analysis."
+  default_prompt: "Use $iobrpy-result to check provenance and interpret outputs including SUPPA PSI. Reuse reviewed handoff evidence. For differential analysis verify groups and report effects, FDR, boxplot and heatmap views. Follow the skill's Decision Boundaries rules for standalone requests and handoffs, including Default action."

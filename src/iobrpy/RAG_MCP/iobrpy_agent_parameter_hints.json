@@ -75,8 +75,8 @@
       "parameter_overrides": {
         "input": {
           "placeholder": "path_tpm_matrix",
-          "prompt_zh": "替换为 TPM 表达矩阵路径",
-          "prompt_en": "Replace with the TPM expression matrix path."
+          "prompt_zh": "替换为未经对数转换的基因 TPM 矩阵路径",
+          "prompt_en": "Supply linear gene TPM after verifying the transformation history."
         },
         "output": {
           "placeholder": "path_tme_profile_outdir",
@@ -91,7 +91,7 @@
       }
     },
     "bayesprism": {
-      "command_template": "iobrpy bayesprism --input <path_tpm_matrix> --output <path_bayesprism_outdir> --threads <threads>",
+      "command_template": "iobrpy bayesprism --input <path_count_matrix> --output <path_bayesprism_outdir> --threads <threads>",
       "priority_parameters": [
         "input",
         "output",
@@ -103,9 +103,9 @@
       ],
       "parameter_overrides": {
         "input": {
-          "placeholder": "path_tpm_matrix",
-          "prompt_zh": "替换为 bulk TPM/表达矩阵路径",
-          "prompt_en": "Replace with the bulk TPM or expression matrix path."
+          "placeholder": "path_count_matrix",
+          "prompt_zh": "替换为与参考基因匹配的 bulk 计数矩阵路径",
+          "prompt_en": "Supply reference-compatible bulk counts."
         },
         "output": {
           "placeholder": "path_bayesprism_outdir",

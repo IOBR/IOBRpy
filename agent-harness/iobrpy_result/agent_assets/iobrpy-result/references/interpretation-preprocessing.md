@@ -111,3 +111,20 @@ the output is complete and suitable for downstream use; do not force a biologica
   explicit justification.
 - Report input/output range, missingness introduced, and whether downstream methods expect
   linear or logged expression.
+
+## `suppa`
+
+- Verify transcript-level linear TPM in `transcript_tpm.tsv` or the input Salmon
+  `*/quant.sf` files. Check unique sample IDs and transcript identifiers after removing
+  pipe annotations. Verify that reference versions, IOE, GTF and transcript sets agree.
+  Gene-level TPM and logged matrices cannot substitute for transcript TPM.
+- Inspect `psiPerEvent/events.psi` and the expression support in `psiPerEvent/events.tpm`.
+  Event PSI is the fraction of event-associated expression assigned to inclusion.
+  `psiPerIsoform/isoforms.psi` is expected only with `--gtf` and measures isoform usage
+  within genes. A missing optional file alone does not imply a failed event analysis.
+- Read tabs and check row IDs against sample headers. The ID header may be omitted.
+  Check PSI in [0, 1], retaining NA as unavailable rather than zero. Summarize missingness
+  and expression support per group. A summary JSON alone cannot validate a PSI matrix.
+- For a verified contrast, state its direction, report delta PSI, eligible samples and
+  adjusted P values for the tested family. Respect paired or repeated sampling. A PSI
+  matrix alone establishes neither differential splicing nor a causal mechanism.

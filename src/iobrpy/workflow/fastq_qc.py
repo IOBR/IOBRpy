@@ -5,6 +5,7 @@ import os
 import subprocess
 import random
 import argparse
+import sys
 from multiprocessing import Pool
 
 from iobrpy.utils.print_colorful_message import print_colorful_message
@@ -140,8 +141,24 @@ def step1_fastq_qc(path1_fastq, path2_fastp, num_threads=8, suffix1="_1.fastq.gz
 
     print("### FASTQ files quality control using fastp ###")
 
+    with os.scandir(path1_fastq) as entries:
+        filenames = [entry.name for entry in entries if entry.is_file()]
+    fastq_files = [name for name in filenames if name.endswith(suffix1)]
+    if not se:
+        suffix2 = suffix1.replace("1", "2")
+        r2_by_r1 = {name: name[:-len(suffix1)] + suffix2 for name in fastq_files}
+        expected_r2 = set(r2_by_r1.values())
+        actual_r2 = {name for name in filenames if name.endswith(suffix2)}
+        orphan_r2 = sorted(actual_r2 - expected_r2)
+        if orphan_r2:
+            print(f"[Warning] Orphan R2 FASTQ files (no matching R1): {', '.join(orphan_r2)}", file=sys.stderr)
+        missing_r2 = sorted(expected_r2 - actual_r2)
+        if missing_r2:
+            print(f"[Warning] Skipping samples with missing R2 FASTQ files: {', '.join(missing_r2)}",
+                  file=sys.stderr)
+            fastq_files = [name for name in fastq_files if r2_by_r1[name] in actual_r2]
+
     os.makedirs(path2_fastp, exist_ok=True)
-    fastq_files = [f for f in os.listdir(path1_fastq) if f.endswith(suffix1)]
     random.shuffle(fastq_files)
 
     tasks = [(file, path1_fastq, path2_fastp, num_threads, suffix1, se, length_required)

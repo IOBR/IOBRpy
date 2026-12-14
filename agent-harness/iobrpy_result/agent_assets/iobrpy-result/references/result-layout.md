@@ -10,7 +10,7 @@ File patterns in this guide identify candidates, not provenance by themselves. A
 
 | Workflow | Stage | Typical result |
 |---|---|---|
-| `runall` | `03-tpm/` | `tpm_matrix.csv` |
+| `runall` | `03-tpm/` | linear `prepare_salmon.csv` or `count2tpm.csv`, logged `tpm_matrix.csv` |
 | `runall` | `04-signatures/` | `calculate_sig_score.csv` |
 | `runall` | `05-tme/` | six method tables and `deconvo_merged.csv` |
 | `runall` | `06-LR_cal/` | `lr_cal.csv` |
@@ -19,13 +19,15 @@ File patterns in this guide identify candidates, not provenance by themselves. A
 | `tme_profile` | `02-tme/` | six method tables and `deconvo_merged.csv` |
 | `tme_profile` | `03-LR_cal/` | `lr_cal.csv` |
 
-The `runall` TPM file is currently produced after `log2(x + 1)` transformation. Confirm
-the actual input scale before interpreting or reusing it.
+Verify actual scale from the run record before reuse, including historical runs.
 
 ## Result signatures
 
 | File pattern | Result class |
 |---|---|
+| `psiPerEvent/events.psi`, `psiPerEvent/events.tpm` | SUPPA event PSI and expression support |
+| `psiPerIsoform/isoforms.psi` | SUPPA isoform PSI with `--gtf` |
+| `transcript_tpm.tsv` | transcript abundance input, separate from gene TPM |
 | `*_fastp.json`, `*_fastp.html` | per-sample fastp QC metrics and report |
 | `multiqc_fastp_report.html` | cross-sample fastp/MultiQC summary |
 | cleaned `*.fastq.gz` plus task marker | `fastq_qc` cleaned reads and execution evidence |

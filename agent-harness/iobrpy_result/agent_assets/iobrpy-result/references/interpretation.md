@@ -4,7 +4,7 @@ Interpretation is required for every detected IOBRpy result-producing function, 
 for final TME tables. Use `function-coverage.md` to route each result to one domain guide:
 
 - `interpretation-preprocessing.md`: QC, Salmon/STAR, annotation, ortholog conversion,
-  count-to-TPM, and log transformation.
+  count-to-TPM, log transformation, and SUPPA event or isoform PSI.
 - `interpretation-tme.md`: signatures, deconvolution, score-based TME methods,
   ligand-receptor analysis, and clustering.
 - `interpretation-immune.md`: TRUST4, HLA-read extraction, SpecHLA, and batch HLA typing.

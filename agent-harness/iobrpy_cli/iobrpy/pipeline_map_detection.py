@@ -129,15 +129,14 @@ def _collect_function_name_matches(
     ignore_context: bool = False,
     entry_matcher: Optional[Any] = None,
 ) -> List[str]:
-    matches = _host._collect_stage_matches(entries, spec.get("patterns", []), matcher=entry_matcher)
     name_context = None if ignore_context else spec.get("name_context")
     native_filenames = {name.lower() for name in spec.get("native_filenames", [])}
-    if name_context:
-        matches = [
-            match
-            for match in matches
-            if _has_iobrpy_context(match, name_context) or Path(match).name.lower() in native_filenames
-        ]
+    matcher = entry_matcher or _host._build_entry_matcher(entries)
+
+    def in_context(path: str) -> bool:
+        return Path(path).name.lower() in native_filenames or _has_iobrpy_context(path, name_context)
+
+    matches = matcher.collect(spec.get("patterns", []), accept=in_context if name_context else None)
     return _dedupe_matches(matches)
 
 def _collect_function_content_matches(
@@ -145,6 +144,7 @@ def _collect_function_content_matches(
     spec: Dict[str, Any],
     *,
     ignore_context: bool = False,
+    limit: Optional[int] = 5,
 ) -> List[str]:
     checker_name = spec.get("content_checker")
     if not checker_name:
@@ -172,10 +172,12 @@ def _collect_function_content_matches(
         content_path_keywords = spec.get("content_path_keywords", [])
         if content_path_keywords and not path_independent and not _host._path_has_keyword(relpath, content_path_keywords):
             continue
+        if spec["id"] in {"prepare_salmon", "count2tpm"} and not _host._looks_like_tpm_like_expression_matrix(preview):
+            continue
         if not checker(preview):
             continue
         matches.append(relpath)
-    return _dedupe_matches(matches)
+    return matches if limit is None else _dedupe_matches(matches, limit=limit)
 
 def _path_independent_content_match(spec: Dict[str, Any], preview: str) -> bool:
     checker_name = spec.get("content_checker", "")
@@ -189,6 +191,9 @@ def _path_independent_content_match(spec: Dict[str, Any], preview: str) -> bool:
     encoded_methods = _host._infer_deconvolution_method_ids_from_columns(_host._preview_feature_columns(preview))
     if encoded_methods:
         return method_id in encoded_methods
+    # Unsuffixed cell labels plus fit metrics also occur in third-party tables.
+    if method_id == "cibersort":
+        return False
     candidates = [
         item["id"] for item in _host._FUNCTION_DETECTION_SPECS
         if _host._canonical_deconvolution_method_id(item["id"]) in method_specs
@@ -436,12 +441,31 @@ def _resolve_function_status(
         return "likely_iobrpy_result"
     return "not_detected"
 
+_RUNALL_DIRS = {"01-qc", "02-salmon", "02-star", "03-tpm", "04-signatures", "05-tme", "06-lr-cal", "07-tcrbcr"}
+_PROFILE_DIRS = {"01-signatures", "02-tme", "03-lr-cal"}
+
+
+def _layout_location(entry: str) -> Tuple[str, str, str]:
+    parts = entry.split("/")
+    for i in range(len(parts) - 1, -1, -1):
+        stage = parts[i].lower().replace("_", "-")
+        if stage in _RUNALL_DIRS or stage in _PROFILE_DIRS:
+            return "/".join(parts[:i]), stage, "/".join(parts[:i + 1])
+    return "/".join(parts[:-1]), "", ""
+
+
 def _aggregate_wrapper_detections(
     entries: Iterable[str],
     detections: Dict[str, Dict[str, Any]],
+    *,
+    content_paths: Optional[Dict[str, List[str]]] = None,
 ) -> List[Dict[str, Any]]:
-    entry_set = set(entries)
+    entries = list(entries)
     aggregated: List[Dict[str, Any]] = []
+
+    def evidence_for(function_id: str) -> List[str]:
+        item = detections.get(function_id, {})
+        return (content_paths or {}).get(function_id) or item.get("matched_by_content") or item.get("evidence", [])
 
     def _merge_status(*statuses: str) -> str:
         ranked = [status for status in statuses if status]
@@ -454,52 +478,32 @@ def _aggregate_wrapper_detections(
         return "deconvo_merged" in filename and _host._looks_like_delimited_result_name(filename)
 
     runall_spec = next(spec for spec in _host._FUNCTION_DETECTION_SPECS if spec["id"] == "runall")
-    runall_matches: List[str] = []
-    for token in ("01-qc", "02-salmon", "02-star", "03-tpm", "04-signatures", "05-tme", "06-LR_cal", "07-TCRBCR", "runall"):
-        for entry in entries:
-            if token.lower() in entry.lower():
-                runall_matches.append(entry)
-    for function_id in (
-        "fastq_qc",
-        "batch_salmon",
-        "merge_salmon",
-        "prepare_salmon",
-        "batch_star_count",
-        "merge_star_count",
-        "count2tpm",
-        "calculate_sig_score",
-        "cibersort",
-        "IPS",
-        "estimate",
-        "mcpcounter",
-        "quantiseq",
-        "epic",
-        "bayesprism",
-        "LR_cal",
-        "trust4",
-    ):
-        runall_matches.extend(detections.get(function_id, {}).get("evidence", []))
-    runall_matches = _dedupe_matches(runall_matches, limit=20)
+    # Count distinct sibling stages before limiting the evidence for display.
+    layouts: Dict[str, Dict[str, str]] = {}
+    verified_roots: Set[str] = set()
+    for key, detection in detections.items():
+        for path in (content_paths or {}).get(key, detection.get("matched_by_content", [])):
+            parent, stage, _ = _layout_location(path)
+            if stage in _RUNALL_DIRS:
+                verified_roots.add(parent)
+    for entry in entries:
+        parent, stage, stage_dir = _layout_location(entry)
+        if stage not in _RUNALL_DIRS:
+            continue
+        layouts.setdefault(parent, {})[stage] = stage_dir
 
-    has_qc_layout = any("01-qc" in item.lower() for item in runall_matches)
-    has_tpm_layout = any("03-tpm" in item.lower() for item in runall_matches)
-    has_standard_layout = has_qc_layout and has_tpm_layout
-    has_downstream_layout = any(
-        token in item.lower()
-        for item in runall_matches
-        for token in ("04-signatures", "05-tme", "06-lr_cal")
-    )
-    has_quant_layout = any(
-        token in item.lower()
-        for item in runall_matches
-        for token in ("02-salmon", "02-star")
-    )
-    if has_standard_layout and has_quant_layout and has_downstream_layout:
-        runall_status = "confirmed_by_content"
-    elif len(runall_matches) >= 3 and has_quant_layout:
-        runall_status = "likely_iobrpy_result"
-    else:
-        runall_status = "not_detected"
+    runall_status = "not_detected"
+    runall_matches: List[str] = []
+    for parent, stages in sorted(layouts.items()):
+        if parent not in verified_roots or not stages.keys() & {"02-salmon", "02-star"}:
+            continue
+        if {"01-qc", "03-tpm"} <= stages.keys() and stages.keys() & {"04-signatures", "05-tme", "06-lr-cal"}:
+            runall_status = "confirmed_by_content"
+            runall_matches = sorted(stages.values())
+            break
+        if len(stages) >= 3 and not runall_matches:
+            runall_status = "likely_iobrpy_result"
+            runall_matches = sorted(stages.values())
     aggregated.append(
         _function_detection_payload(
             runall_spec,
@@ -512,10 +516,6 @@ def _aggregate_wrapper_detections(
 
     tme_profile_spec = next(spec for spec in _host._FUNCTION_DETECTION_SPECS if spec["id"] == "tme_profile")
     tme_matches: List[str] = []
-    for token in ("01-signatures", "02-tme", "03-LR_cal", "tme_profile", "tme-profile"):
-        for entry in entries:
-            if token.lower() in entry.lower():
-                tme_matches.append(entry)
     legacy_sig_matches = [
         entry
         for entry in entries
@@ -541,34 +541,37 @@ def _aggregate_wrapper_detections(
         )
         and any(entry.lower().endswith(suffix) for suffix in (".csv", ".tsv", ".txt", ".rdata", ".rds"))
     ]
-    tme_matches.extend(legacy_sig_matches)
-    tme_matches.extend(legacy_tme_bundle_matches)
-    tme_matches.extend(legacy_lr_matches)
-    deconvo_merged_matches = [
-        entry
-        for entry in entries
-        if _is_merged_deconvolution_name(entry)
-    ]
-    tme_matches.extend(deconvo_merged_matches)
-    for function_id in ("calculate_sig_score", "cibersort", "IPS", "estimate", "mcpcounter", "quantiseq", "epic", "LR_cal"):
-        tme_matches.extend(detections.get(function_id, {}).get("evidence", []))
-    tme_matches = _dedupe_matches(tme_matches, limit=20)
-    has_tme_dirs = any("01-signatures" in item.lower() for item in tme_matches) and any("02-tme" in item.lower() for item in tme_matches)
-    has_lr = bool(detections.get("LR_cal", {}).get("evidence"))
-    has_sig = bool(detections.get("calculate_sig_score", {}).get("evidence"))
-    has_deconv = bool(deconvo_merged_matches) or any(
-        detections.get(item, {}).get("evidence")
-        for item in _host._WRAPPER_DEFAULT_DECONVOLUTION_IDS
-    )
-    has_legacy_bundle = bool(legacy_sig_matches) and bool(legacy_tme_bundle_matches)
-    has_legacy_lr = bool(legacy_lr_matches)
-    downstream_family_count = sum([has_sig, has_deconv, has_lr])
-    if has_tme_dirs and has_sig and has_lr and has_deconv:
-        tme_status = "confirmed_by_content"
-    elif downstream_family_count >= 2 or has_legacy_bundle or (bool(legacy_sig_matches) and has_legacy_lr):
+    families: Dict[str, Dict[str, List[str]]] = {}
+    profile_stages: Dict[str, Set[str]] = {}
+
+    def record(family: str, entry: str) -> None:
+        parent, stage, _ = _layout_location(entry)
+        families.setdefault(parent, {}).setdefault(family, []).append(entry)
+        profile_stages.setdefault(parent, set()).add(stage)
+
+    for function_id in ("calculate_sig_score", "LR_cal", *_host._WRAPPER_DEFAULT_DECONVOLUTION_IDS):
+        family = function_id if function_id in {"calculate_sig_score", "LR_cal"} else "deconvolution"
+        for entry in evidence_for(function_id):
+            record(family, entry)
+    for entry in entries:
+        if _is_merged_deconvolution_name(entry):
+            record("deconvolution", entry)
+
+    tme_status = "not_detected"
+    for parent, grouped in sorted(families.items()):
+        if len(grouped) < 2:
+            continue
+        confirmed = len(grouped) == 3 and {"01-signatures", "02-tme"} <= profile_stages[parent]
+        if confirmed or not tme_matches:
+            tme_status = "confirmed_by_content" if confirmed else "likely_iobrpy_result"
+            tme_matches = _dedupe_matches(
+                (path for paths in grouped.values() for path in paths), limit=20
+            )
+        if confirmed:
+            break
+    if not tme_matches and legacy_sig_matches and (legacy_tme_bundle_matches or legacy_lr_matches):
         tme_status = "likely_iobrpy_result"
-    else:
-        tme_status = "not_detected"
+        tme_matches = _dedupe_matches(legacy_sig_matches + legacy_tme_bundle_matches + legacy_lr_matches, limit=20)
     aggregated.append(
         _function_detection_payload(
             tme_profile_spec,
@@ -588,16 +591,16 @@ def _aggregate_wrapper_detections(
         if Path(entry).name.lower() == "tpm_matrix.csv"
         and ("03-tpm/" in entry.lower() or entry.lower().startswith("03-tpm"))
     ]
-    has_upstream_tpm_prep = bool(detections.get("prepare_salmon", {}).get("evidence")) or bool(
-        detections.get("count2tpm", {}).get("evidence")
-    )
-    if tpm_outputs and has_upstream_tpm_prep:
-        log2_matches.extend(tpm_outputs)
-    log2_name_matches = _dedupe_matches(log2_existing.get("matched_by_name", []))
-    log2_content_matches = _dedupe_matches(log2_existing.get("matched_by_content", []) + log2_matches)
+    prepared_dirs = {
+        Path(entry).parent for method in ("prepare_salmon", "count2tpm")
+        for entry in evidence_for(method)
+    }
+    log2_matches.extend(entry for entry in tpm_outputs if Path(entry).parent in prepared_dirs)
+    log2_name_matches = _dedupe_matches(log2_existing.get("matched_by_name", []) + log2_matches)
+    log2_content_matches = _dedupe_matches(log2_existing.get("matched_by_content", []))
     log2_status = _merge_status(
         log2_existing.get("status", "not_detected"),
-        "confirmed_by_content" if log2_matches else "not_detected",
+        "likely_iobrpy_result" if log2_matches else "not_detected",
     )
     aggregated.append(
         _function_detection_payload(
@@ -640,6 +643,7 @@ def _detect_content_signatures(
     priority_patterns: Optional[Iterable[str]] = None,
     max_preview_files: Optional[int] = None,
     entry_matcher: Optional[Any] = None,
+    file_entries: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
     stage_matches: Dict[str, List[str]] = {}
     method_matches: Dict[str, List[str]] = {}
@@ -647,21 +651,24 @@ def _detect_content_signatures(
     preview_texts: Dict[str, str] = {}
     preview_files = 0
     normalized_priority_patterns = list(priority_patterns or [])
+    single_file = root.is_file()
 
-    for relpath in entries:
+    for relpath in entries if file_entries is None else file_entries:
         if not _host._is_text_like_result(relpath):
+            continue
+        absolute = root if single_file and root.name == relpath else root / relpath
+        if file_entries is None and not absolute.is_file():
             continue
         path_matches = bool(normalized_priority_patterns and _host._matches_any_pattern(relpath, normalized_priority_patterns))
         force_preview = _host._should_force_preview_result(relpath)
-        absolute = root if root.is_file() and root.name == relpath else root / relpath
-        if not absolute.is_file():
-            continue
         if max_preview_files is not None and preview_files >= max_preview_files and not path_matches and not force_preview:
             header_preview = _host._read_text_preview(absolute, max_chars=4096)
+            if len(header_preview.strip()) < 5:
+                continue
             if not any(checker(header_preview) for checker in _host._FUNCTION_CONTENT_CHECKERS.values()) and not _host._suppa_psi_kind(header_preview):
                 continue
         preview = _host._read_text_preview(absolute)
-        if preview:
+        if len(preview.strip()) >= 5:
             preview_texts[relpath] = preview
             if not path_matches and not force_preview:
                 preview_files += 1
@@ -674,11 +681,14 @@ def _detect_content_signatures(
 
     function_detections: List[Dict[str, Any]] = []
     detections_by_id: Dict[str, Dict[str, Any]] = {}
+    content_paths: Dict[str, List[str]] = {}
     for spec in _host._FUNCTION_DETECTION_SPECS:
         if spec["id"] in {"runall", "tme_profile"}:
             continue
         matched_by_name = _collect_function_name_matches(entries, spec, entry_matcher=entry_matcher)
-        matched_by_content = _collect_function_content_matches(preview_texts, spec)
+        # A complete bundle may occur after the first five per-method hits.
+        content_paths[spec["id"]] = _collect_function_content_matches(preview_texts, spec, limit=None)
+        matched_by_content = _dedupe_matches(content_paths[spec["id"]])
         status = _resolve_function_status(
             spec,
             matched_by_name=matched_by_name,
@@ -697,7 +707,7 @@ def _detect_content_signatures(
         function_detections.append(detection)
         detections_by_id[spec["id"]] = detection
 
-    function_detections.extend(_aggregate_wrapper_detections(entries, detections_by_id))
+    function_detections.extend(_aggregate_wrapper_detections(entries, detections_by_id, content_paths=content_paths))
     detections_by_id = {item["id"]: item for item in function_detections}
     spec_index = {spec["id"]: spec for spec in _host._FUNCTION_DETECTION_SPECS}
     for method_id, merged_matches in _host._collect_merged_deconvolution_method_matches(preview_texts).items():
@@ -790,7 +800,14 @@ def _detect_content_signatures(
         if item["status"] == "confirmed_by_content"
     ]
 
+    stage_parents = set()
+    for paths in content_paths.values():
+        for path in paths:
+            parent, stage, _ = _layout_location(path)
+            if stage:
+                stage_parents.add(parent or ".")
     return {
+        "stage_parents": sorted(stage_parents),
         "stage_matches": stage_matches,
         "unresolved_result_candidates": _unresolved_content_candidates(preview_texts, root),
         "content_verified_stage_ids": sorted(

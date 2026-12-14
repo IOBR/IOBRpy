@@ -17,6 +17,30 @@
 - Preserve raw files and write transformed plotting data separately.
 - Make all feature filtering and ordering reproducible in code.
 
+## Study Design
+
+- For new sample clustering or statistical inference, verify that the confirmed review
+  records the metadata join, effective sample counts, biological groups when applicable,
+  independent units, repeat handling, covariates, and material design limitations.
+- Check that the executed cohort and method match the confirmed plan and that reported
+  claims respect the recorded limitations.
+- For inferential group comparisons, check that the review records the assumptions for
+  power or detectable effect, or the reason an estimate was unavailable.
+
+## Biological Signal Robustness
+
+- When several related indicators inform a group comparison, check that the reply includes
+  the [signal robustness table](signal-robustness.md) with explicit contrasts, evidence
+  families, and disagreements. Trace the statuses to method-scale estimates and their
+  uncertainty.
+- For a reported partial conjunction test, verify that its inputs are raw P values for
+  the stated direction, one per planned family. Check that the joint result uses the
+  second-smallest value, the planned family count, and the applicable correction across
+  signals, contrasts, and tested directions. Verify untested inputs are identified.
+- Check that a robust label meets the stated criteria and that redundant scores, same-data
+  gene follow-up, and literature neither inflate the evidence count nor imply replication.
+  For a literature-based novelty assessment, verify the source links and search scope.
+
 ## Figure
 
 - Apply this section only when the user explicitly requested creation or modification of a
@@ -91,6 +115,9 @@ preview or repair an export.
 - State missing metadata, untested confounders, compositional constraints, and scale limits.
 - Avoid cross-method raw-value comparisons and causal or clinical claims unsupported by the
   supplied data.
+- Check that the final reply uses the applicable AI judgment, IOBRpy workflow, and fixed
+  skill-rule labels. Verify that each item matches the work performed, the available
+  evidence, and the actual status of any required check or workflow step.
 
 ## Reproducibility
 

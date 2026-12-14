@@ -1,31 +1,22 @@
 #!/usr/bin/env python3
-"""
-EPIC (Racle et al. 2017, eLife) — accelerated Python implementation
-
-Goal: keep CLI and outputs compatible with the existing iobrpy entrypoint,
-but make the core deconvolution loop much faster and keep NKcells close to R.
-Key changes (internal only, no new flags):
-  • Use weighted NNLS (Lawson–Hanson) for the default objective instead of
-    per-sample SLSQP/trust-constr when range_based_optim is OFF.
-  • Vectorized preprocessing (duplicate merge, scaling) and reduced copies.
-  • Simplex projection to enforce the "sum ≤ 1" constraint efficiently.
-  • NK-preserving floor (1e-12) under the simplex constraint so tiny NK signals
-    are not hard-zeroed by NNLS sparsity (closer to R EPIC outcomes).
-
-If you need the exact legacy solver behaviour, pass --rangeBasedOptim to
-force the original minimize()-based path (still available).
-"""
+"""EPIC cell-fraction estimation with the constrained fit used by R EPIC."""
 import argparse
+import logging
 import os
 import pickle
 import warnings
 import numpy as np
 import pandas as pd
-from scipy.optimize import nnls, minimize
+from scipy.optimize import LinearConstraint, minimize
 from scipy.stats import pearsonr, spearmanr
 from tqdm import tqdm
 from importlib.resources import files
 from iobrpy.utils.print_colorful_message import print_colorful_message
+from iobrpy.workflow._epic_solver import barrier_fit, fit_weighted_batch
+
+# Cap each large solver work array at about 1 MiB, including custom panels.
+_BATCH_ELEMENTS = 131_072
+_MAX_BATCH = 1024
 
 # ---------------- DEFAULT mRNA PER CELL ----------------
 mRNA_cell_default = {
@@ -43,8 +34,7 @@ mRNA_cell_default = {
     'default': 0.4000
 }
 
-# Minimal positive floor for NKcells inside the simplex (keeps tiny signals)
-_NK_FLOOR = 1e-12
+
 
 # ---------------- INTERNAL UTILITIES -------------------
 def infer_sep(filepath: str) -> str:
@@ -118,29 +108,6 @@ def _parse_sigfile(path: str) -> list:
     return [g for g in path.split(',') if g]
 
 
-def _project_to_simplex_leq(x: np.ndarray, R: float = 1.0) -> np.ndarray:
-    """Project x onto the nonnegative simplex of radius R (sum(x) ≤ R)."""
-    x = np.maximum(x, 0.0)
-    s = x.sum()
-    if s <= R:
-        return x
-    # Euclidean projection onto simplex (Duchi et al., 2008)
-    u = np.sort(x)[::-1]
-    cssv = np.cumsum(u)
-    rho = np.nonzero(u * np.arange(1, len(u)+1) > (cssv - R))[0][-1]
-    theta = (cssv[rho] - R) / (rho + 1.0)
-    return np.maximum(x - theta, 0.0)
-
-
-def _find_nk_index(cell_types) -> int:
-    """Best-effort index of NK column (handles naming variants)."""
-    for i, name in enumerate(cell_types):
-        s = str(name).lower().replace(' ', '').replace('_', '')
-        if s.startswith('nk') or 'nkcell' in s or 'naturalkiller' in s:
-            return i
-    return -1
-
-
 # ---------------- CORE: EPIC ---------------------------
 def EPIC(bulk: pd.DataFrame,
          reference: dict,
@@ -151,12 +118,12 @@ def EPIC(bulk: pd.DataFrame,
          with_other_cells=True,
          constrained_sum=True,
          range_based_optim=False,
-         solver='SLSQP',
+         solver=None,
          init_jitter=0.0,
          unlog_bulk=False):
     # 0) optional unlog (compat: main() exposes --unlog; pass via there)
     if unlog_bulk:
-        bulk = bulk.applymap(lambda x: 2**x)
+        bulk = np.exp2(bulk)
 
     # 1) remove all-NA genes and merge duplicates
     na_all = bulk.isna().all(axis=1)
@@ -167,7 +134,7 @@ def EPIC(bulk: pd.DataFrame,
 
     refP = merge_duplicates(reference['refProfiles'], "reference profiles").loc[:, ~reference['refProfiles'].columns.duplicated()]
     refV = (merge_duplicates(reference['refProfiles.var'], "reference profiles var").loc[:, refP.columns]
-            if reference.get('var_present', False) and reference.get('refProfiles.var') is not None else None)
+            if reference.get('var_present', True) and reference.get('refProfiles.var') is not None else None)
 
     # 2) signature genes
     common = bulk.index.intersection(refP.index)
@@ -206,128 +173,100 @@ def EPIC(bulk: pd.DataFrame,
     else:
         w = np.ones(len(sig), dtype=float)
 
-    # 6) precompute matrices for fast path
-    A = ref_s.to_numpy(dtype=float, copy=False)
-    sqrtw = np.sqrt(w, dtype=float)
-    Aw = (A.T * sqrtw).T  # weight rows by sqrt(w) once
-    gene_order = ref_s.index
-    B = bulk_s.loc[gene_order].to_numpy(dtype=float, copy=False)
-
-    n_samples = B.shape[1]
-    nC = A.shape[1]
-
+    A = ref_s.to_numpy(dtype=float)
+    B = bulk_s.to_numpy(dtype=float)
+    n_samples, nC = B.shape[1], A.shape[1]
     cell_types = list(ref_s.columns)
-    nk_idx = _find_nk_index(cell_types)
+    constraints = np.eye(nC)
+    bounds = np.zeros(nC)
+    if constrained_sum:
+        constraints = np.vstack((constraints, np.ones(nC), -np.ones(nC)))
+        bounds = np.r_[bounds, 0.0 if with_other_cells else 0.99, -1.0]
 
-    mprops = np.empty((n_samples, nC), dtype=float)
+    if range_based_optim:
+        variation = refV_s.to_numpy(dtype=float) if refV_s is not None else 0.0
+        upper, lower = A + variation, A - variation
+
+    mprops = np.empty((n_samples, nC))
     gof_list = []
+    initial = np.full(nC, (1 - 1e-5) / nC)
+    # Amortize NumPy dispatch across samples without spawning worker threads.
+    # Keep randomized starts, range fits and small inputs on the scalar path.
+    batch_size = min(_MAX_BATCH, _BATCH_ELEMENTS // max(len(sig), (nC + 1) * nC))
+    codes = None
+    if not range_based_optim and init_jitter == 0 and min(batch_size, n_samples) >= 16:
+        codes = np.empty(n_samples, dtype=int)
+        with tqdm(total=n_samples, desc="EPIC deconvolution", unit="sample", leave=False) as progress:
+            for first in range(0, n_samples, batch_size):
+                block = slice(first, first + batch_size)
+                mixtures = B[:, block].T
+                starts = np.broadcast_to(initial, (len(mixtures), nC))
+                mprops[block], codes[block] = fit_weighted_batch(
+                    A, mixtures, w, starts, constraints, bounds
+                )
+                progress.update(len(mixtures))
 
-    # choose path: fast (NNLS) vs legacy minimize
-    use_fast = not range_based_optim
+    for i in tqdm(range(n_samples), desc="EPIC deconvolution", unit="sample",
+                  leave=False, disable=codes is not None):
+        b = B[:, i]
 
-    with tqdm(total=n_samples, desc="EPIC deconvolution", unit="sample", leave=False) as pbar:
-        for i in range(n_samples):
-            pbar.update(1)
-            b = B[:, i]
-            if use_fast:
-                # Weighted NNLS: minimize ||sqrt(W)(A x - b)||^2  s.t. x ≥ 0
-                bw = b * sqrtw
-                x, _ = nnls(Aw, bw)
+        if range_based_optim:
+            def objective(x):
+                above = lower @ x - b
+                below = b - upper @ x
+                return np.nansum(np.maximum(0, np.maximum(above, below)))
+        else:
+            def objective(x):
+                residual = A @ x - b
+                return np.nansum(w * np.square(residual))
 
-                # ---- NK-preserving projection under constraints ----
-                if constrained_sum:
-                    if with_other_cells:
-                        if nk_idx >= 0:
-                            # Reserve a tiny quota for NK, project the rest to radius (1 - eps)
-                            eps = _NK_FLOOR
-                            # Project to simplex of radius (1 - eps)
-                            x = _project_to_simplex_leq(x, R=1.0 - eps)
-                            # Give the reserved quota to NK (ensures NK ≥ eps)
-                            x[nk_idx] += eps
-                        else:
-                            x = _project_to_simplex_leq(x, R=1.0)
-                    else:
-                        s = x.sum()
-                        if s > 0:
-                            x = x / s
-                        else:
-                            x[:] = 0.0
-                # ----------------------------------------------------
+        start = initial
+        if init_jitter > 0:
+            start = initial * np.exp(np.clip(init_jitter * (np.random.rand(nC) - 0.5), -30, 30))
+            start *= (1 - 1e-5) / start.sum()
 
+        if range_based_optim and solver in ('SLSQP', 'trust-constr'):
+            result = minimize(objective, start, method=solver,
+                              constraints=[LinearConstraint(constraints, bounds, np.inf)],
+                              options={'maxiter': 200})
+            x = result.x
+            status = 0 if result.success else (result.status or 1)
+            message = str(result.message)
+        else:
+            if codes is None:
+                x, status = barrier_fit(objective, start, constraints, bounds)
             else:
-                # Legacy minimize() path (range-based objective or if user insists)
-                if refV_s is None:
-                    # standard weighted LS objective
-                    def fun(z):
-                        r = A.dot(z) - b
-                        return np.nansum(w * (r * r))
-                else:
-                    # range-based optimization as in original code
-                    AV = refV_s.to_numpy()
-                    def fun(z):
-                        vmax = (A + AV).dot(z) - b
-                        vmin = (A - AV).dot(z) - b
-                        err = np.zeros_like(b)
-                        mask = np.sign(vmax) * np.sign(vmin) == 1
-                        err[mask] = np.minimum(np.abs(vmax[mask]), np.abs(vmin[mask]))
-                        return np.sum(err)
+                x, status = mprops[i], int(codes[i])
+            message = {7: "Barrier iteration limit reached",
+                       11: "Objective increased during barrier iteration"}.get(status, "")
+        if not with_other_cells:
+            x = x / x.sum()
+        mprops[i] = x
 
-                base = (1 - 1e-5) / nC
-                if init_jitter > 0:
-                    jitter = init_jitter * (np.random.rand(nC) - 0.5)
-                    x0 = np.clip(base * (1 + jitter), 0, None)
-                else:
-                    x0 = np.full(nC, base)
+        # Evaluate the fitted proportions after the optional normalization.
+        b_est = A.dot(x)
+        sp = spearmanr(b, b_est)
+        pe = pearsonr(b, b_est)
+        try:
+            a, b0 = np.polyfit(b, b_est, 1)
+        except np.linalg.LinAlgError:
+            a, b0 = np.nan, np.nan
+        a0 = (np.sum(b * b_est) / np.sum(b * b)) if np.sum(b * b) else np.nan
+        rmse = np.sqrt(objective(x) / len(sig))
+        rmse0 = np.sqrt(objective(np.zeros(nC)) / len(sig))
 
-                # start inside the feasible region and keep tiny NK positive
-                if nk_idx >= 0:
-                    x0[nk_idx] = max(x0[nk_idx], _NK_FLOOR)
-
-                def make_constraints():
-                    cons = [{'type': 'ineq', 'fun': lambda z: z}]
-                    if constrained_sum:
-                        cMin = 0 if with_other_cells else 0.99
-                        cons.append({'type': 'ineq', 'fun': lambda z: np.sum(z) - cMin})
-                        cons.append({'type': 'ineq', 'fun': lambda z: 1 - np.sum(z)})
-                    return cons
-
-                method = 'trust-constr' if solver == 'trust-constr' else 'SLSQP'
-                res = minimize(fun, x0, method=method, constraints=make_constraints(), options={'maxiter': 200})
-                x = res.x
-                if not with_other_cells and constrained_sum:
-                    sx = x.sum()
-                    if sx > 0:
-                        x = x / sx
-
-            mprops[i, :] = x
-
-            # GOF metrics (same as before)
-            b_est = A.dot(x)
-            sp = spearmanr(b, b_est)
-            pe = pearsonr(b, b_est)
-            try:
-                a, b0 = np.polyfit(b, b_est, 1)
-            except np.linalg.LinAlgError:
-                a, b0 = np.nan, np.nan
-            a0 = (np.sum(b * b_est) / np.sum(b * b)) if np.sum(b * b) else np.nan
-            # weighted RMSE consistent with objective (divide by sqrt(n_genes) for scale)
-            resid = (b_est - b) * sqrtw
-            rmse = np.sqrt(np.mean(resid * resid))
-            resid0 = (-b) * sqrtw
-            rmse0 = np.sqrt(np.mean(resid0 * resid0))
-
-            gof_list.append({
-                'convergeCode': 0 if use_fast else getattr(res, 'status', np.nan),
-                'convergeMessage': 'nnls' if use_fast else str(getattr(res, 'message', '')),
-                'RMSE_weighted': rmse,
-                'Root_mean_squared_geneExpr_weighted': rmse0,
-                'spearmanR': sp.correlation, 'spearmanP': sp.pvalue,
-                'pearsonR': pe.statistic, 'pearsonP': pe.pvalue,
-                'regline_a_x': a,
-                'regline_b': b0,
-                'regline_a_x_through0': a0,
-                'sum_mRNAProportions': np.sum(x)
-            })
+        gof_list.append({
+            'convergeCode': status,
+            'convergeMessage': message,
+            'RMSE_weighted': rmse,
+            'Root_mean_squared_geneExpr_weighted': rmse0,
+            'spearmanR': sp.correlation, 'spearmanP': sp.pvalue,
+            'pearsonR': pe.statistic, 'pearsonP': pe.pvalue,
+            'regline_a_x': a,
+            'regline_b': b0,
+            'regline_a_x_through0': a0,
+            'sum_mRNAProportions': np.sum(x)
+        })
 
     mRNA_df = pd.DataFrame(mprops, index=bulk_s.columns, columns=cell_types)
     if with_other_cells:
@@ -338,6 +277,12 @@ def EPIC(bulk: pd.DataFrame,
     cf = cf_raw.div(cf_raw.sum(axis=1), axis=0)
 
     gof_df = pd.DataFrame(gof_list, index=bulk_s.columns)
+    unfinished = gof_df.index[gof_df['convergeCode'] != 0]
+    if len(unfinished):
+        examples = ', '.join(map(str, unfinished[:5]))
+        logging.getLogger(__name__).warning(
+            "EPIC optimization did not fully converge for %d of %d samples (including %s).",
+            len(unfinished), n_samples, examples)
     return {'mRNAProportions': mRNA_df, 'cellFractions': cf, 'fit_gof': gof_df}
 
 
@@ -362,8 +307,8 @@ def main():
                    help="Use range-based optimization accounting for reference variance bounds")
     p.add_argument('--unlog', action='store_true', default=False,
                    help="Treat bulk input as log2(expr) values and convert back via 2**x")
-    p.add_argument('--solver', choices=['SLSQP','trust-constr'], default='trust-constr',
-                   help="Optimization solver to use for the legacy path")
+    p.add_argument('--solver', choices=['SLSQP','trust-constr'], default=None,
+                   help="Optional alternative solver for range-based optimization (default: R EPIC fit)")
     p.add_argument('--jitter', type=float, default=0.0,
                    help="Relative jitter magnitude for initial proportion estimates (e.g. 1e-6)")
     p.add_argument('--seed', type=int, default=None,
@@ -388,37 +333,28 @@ def main():
     if args.reference in ('TRef','both'): refs.append('TRef')
     if args.reference in ('BRef','both'): refs.append('BRef')
 
-    profs, vars_, flags, sgs = [], [], [], []
+    profs, vars_, sgs = [], [], []
     for key in refs:
         dd = ref_data[key]
         profs.append(_to_df(dd['refProfiles'], dd))
         varr = dd.get('refProfiles.var')
-        if varr is not None:
-            flags.append(True)
-            vars_.append(_to_df(varr, dd))
-        else:
-            flags.append(False)
+        vars_.append(_to_df(varr, dd) if varr is not None else None)
         sgs.extend(dd.get('sigGenes', []))
 
-    ref_profiles = pd.concat(profs, axis=1)
+    ref_profiles = pd.concat(profs, axis=1, join='inner')
     ref_profiles = merge_duplicates(ref_profiles, "reference profiles").loc[:, ~ref_profiles.columns.duplicated()]
-    if any(flags):
-        full_vars = []
-        for present, vdf, prof in zip(flags, vars_, profs):
-            full_vars.append(vdf if present else pd.DataFrame(0, index=prof.index, columns=prof.columns))
-        ref_vars = pd.concat(full_vars, axis=1).loc[:, ref_profiles.columns]
-        var_present = True
-    else:
-        ref_vars = None
-        var_present = False
+    ref_vars = None
+    if any(v is not None for v in vars_):
+        aligned = [v if v is not None else prof * 0 for v, prof in zip(vars_, profs)]
+        combined = pd.concat(aligned, axis=1, join='inner')
+        ref_vars = combined.loc[:, ~combined.columns.duplicated()]
 
     sig_ref = [g for g in dict.fromkeys(sgs) if g in ref_profiles.index]
     reference = {
         'refProfiles': ref_profiles,
         'refProfiles.var': ref_vars,
         'sigGenes': sig_ref,
-        'mRNA_cell': mRNA_cell_default,
-        'var_present': var_present
+        'mRNA_cell': mRNA_cell_default
     }
 
     # Heuristic: if no overlap, likely genes are in columns → transpose
@@ -450,7 +386,7 @@ def main():
     out_df.columns = [f"{col}_EPIC" for col in out_df.columns]
     out_df.to_csv(args.out_file, sep=sep_out, index=True)
 
-    print(f"Saved cellFractions ➜ {args.out_file}")
+    print(f"Saved cellFractions to {args.out_file}")
     print("   ")
     print_colorful_message("#########################################################", "blue")
     print_colorful_message(" IOBRpy: Immuno-Oncology Biological Research using Python ", "cyan")

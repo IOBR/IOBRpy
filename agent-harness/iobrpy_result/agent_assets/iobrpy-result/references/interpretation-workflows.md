@@ -19,24 +19,17 @@ Interpretation checklist:
   partial, failed, skipped, or resumed stages.
 - Require concrete files for each stage; do not infer full completion from the root directory
   or a final-stage file.
-- The final `03-tpm/tpm_matrix.csv` is currently produced after `log2(x + 1)`. It is not a
-  linear TPM matrix even though the directory name contains TPM.
-- Downstream children do not all receive the same effective scale:
-  - CIBERSORT and quanTIseq usually reverse the logged matrix with `2**x`, yielding
-    approximately `TPM + 1`; both also use quantile normalization under current wrapper
-    defaults.
-  - IPS and signature scoring consume the logged matrix directly under their usual
-    heuristics; MCPcounter computes marker means on that logged scale.
-  - ESTIMATE is rank-based and is less sensitive to a monotone log transform.
-  - EPIC is called without `--unlog`, so it CPM-scales logged values as if they were linear.
-  - `LR_cal` applies another `log2(x + 1)`, so the wrapper LR output is based on
-    `log2(log2(TPM + 1) + 1)`, not the standalone linear-TPM formula.
-- Treat EPIC and LR results from the current wrapper as implementation-specific transformed
-  outputs and make this provenance visible in biological interpretation and cross-method
-  comparisons.
-- The wrapper always adds quanTIseq `--arrays`, `--tumor`, and `--scale_mrna` defaults unless
-  the implementation is changed; record these settings rather than assuming standalone
-  defaults.
+- Current `runall` routes linear TPM from `03-tpm/prepare_salmon.csv` or
+  `03-tpm/count2tpm.csv` to CIBERSORT, quanTIseq, EPIC and `LR_cal`.
+  LR scoring applies its own log transform once. EPIC receives linear input.
+- The separate `03-tpm/tpm_matrix.csv` holds `log2(TPM + 1)` for signature scoring,
+  IPS, ESTIMATE and MCPcounter. Do not log it again or use it as linear TPM.
+- Check actual arguments, version, sample IDs and input range for historical or resumed
+  runs. CIBERSORT and quanTIseq can exponentiate a low-valued linear matrix if its
+  maximum is below 50. Inspect that heuristic before interpreting affected results.
+- The wrapper enables quanTIseq `--tumor` and `--scale_mrna` by default. CIBERSORT
+  quantile normalization and quanTIseq array mode are opt-in via `--QN True` and `--arrays`.
+  Check the recorded flags for historical runs.
 - Trace row/sample loss and transformations through QC, quantification, merge, identifier
   handling, log transformation, and downstream analyses.
 - Interpret each detected signature, TME, LR, and repertoire result with its domain guide.
@@ -57,8 +50,11 @@ Interpretation checklist:
 - Confirm that the input was a gene-by-sample TPM-like matrix on the scale required by the
   child methods. The intended input is linear TPM; already logged input creates inconsistent
   child transformations, especially for EPIC and `LR_cal`.
-- The wrapper enables quanTIseq array quantile normalization, tumor-gene removal, and mRNA
-  scaling by default. CIBERSORT also defaults to quantile normalization.
+- `tme_profile` computes its own temporary `log2(TPM + 1)` matrix for ESTIMATE and
+  MCPcounter. It passes the original linear input to IPS, signature scoring, CIBERSORT,
+  quanTIseq, EPIC and `LR_cal`. Check the actual wrapper before comparing runs.
+- The wrapper enables quanTIseq tumor-gene removal and mRNA scaling by default. CIBERSORT
+  quantile normalization and quanTIseq array mode are opt-in via `--QN True` and `--arrays`.
 - Audit expected versus observed samples and features for each child table.
 - Interpret every produced method separately, then synthesize concordance, disagreement,
   missingness, residual compartments, and fit/uncertainty fields.

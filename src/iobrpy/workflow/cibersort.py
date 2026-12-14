@@ -5,6 +5,11 @@ from importlib.resources import files
 from joblib import Parallel, delayed
 import joblib
 import argparse
+import csv
+from decimal import Decimal, localcontext
+from math import sqrt
+from pandas.io.common import get_handle
+from scipy.stats import rankdata
 
 # -------- progress bar (tqdm) with robust fallbacks (Py3.9+) --------
 # We prefer tqdm.auto.tqdm; if tqdm.contrib.tqdm_joblib is missing, we provide a
@@ -64,11 +69,17 @@ def zscore1d(a: np.ndarray) -> np.ndarray:
     a = a.astype(np.float64, copy=False)
     if a.size < 2:
         return np.zeros_like(a, dtype=np.float64)
-    m = a.mean(dtype=np.float64)
-    v = a.var(dtype=np.float64, ddof=1)
-    if v == 0.0:
+    # R accumulates mean and variance in extended precision. numpy.longdouble
+    # is only float64 on Windows. This step only sees the shared LM22 genes.
+    with localcontext() as ctx:
+        ctx.prec = 40
+        values = [Decimal.from_float(v) for v in a.flat]
+        mean = sum(values) / a.size
+        variance = sum((v - mean) ** 2 for v in values) / (a.size - 1)
+    sd = sqrt(float(variance))
+    if sd == 0.0:
         return np.zeros_like(a, dtype=np.float64)
-    return (a - m) / np.sqrt(v)
+    return (a - float(mean)) / sd
 
 def corr_pearson_fast(a: np.ndarray, b: np.ndarray) -> float:
     """
@@ -90,12 +101,13 @@ def quantile_normalize_fast(Y: np.ndarray) -> np.ndarray:
     Standard quantile normalization (columns = samples).
     Input: G x N (genes x samples). Output has the same shape.
     """
-    order = np.argsort(Y, axis=0)                                      # G x N
-    sorted_Y = np.take_along_axis(Y, order, axis=0)                    # G x N
-    mean_sorted = sorted_Y.mean(axis=1, keepdims=True)                 # G x 1
-    inv_order = np.empty_like(order)
-    np.put_along_axis(inv_order, order, np.arange(Y.shape[0])[:, None], axis=0)
-    return np.take_along_axis(mean_sorted, inv_order, axis=0)          # G x N
+    target = np.sort(Y, axis=0).mean(axis=1)
+    ranks = np.arange(1, len(target) + 1)
+    out = np.empty_like(Y, dtype=np.float64)
+    for j, values in enumerate(Y.T):
+        # preprocessCore interpolates at the middle rank of a tie.
+        out[:, j] = np.interp(rankdata(values, method="average"), ranks, target)
+    return out
 
 def make_unique(index):
     """
@@ -110,10 +122,19 @@ def make_unique(index):
     return out
 
 # -------------------- core CIBERSORT solver --------------------
-def core_alg(X: np.ndarray, y: np.ndarray, absolute=False, abs_method='sig.score'):
+def _linear_kernel(X):
+    # e1071's LIBSVM accumulates dot products in feature order. BLAS can
+    # round them differently, changing the SVR solution on LM22.
+    kernel = np.zeros((len(X), len(X)), dtype=np.float64)
+    for column in X.T:
+        kernel += np.outer(column, column)
+    return kernel
+
+
+def core_alg(X: np.ndarray, y: np.ndarray, absolute=False, abs_method='sig.score', kernel=None):
     """
     Solve cell-type weights for a single sample using linear NuSVR with
-    three nu values; pick the best by RMSE (tie-break by correlation).
+    three nu values; pick the first model with minimum RMSE.
     X: G x C (genes x cell types), standardized.
     y: G (z-scored mixture).
     Returns dict with weights, RMSE, and correlation.
@@ -121,20 +142,19 @@ def core_alg(X: np.ndarray, y: np.ndarray, absolute=False, abs_method='sig.score
     nu_values = (0.25, 0.5, 0.75)
     best = None
     best_rmse = np.inf
-    best_corr = -2.0
+    if kernel is None:
+        kernel = _linear_kernel(X)
 
     for nu_val in nu_values:
-        model = NuSVR(kernel='linear', nu=nu_val)
-        model.fit(X, y)  # X: genes x celltypes, y: genes
-        coef = model.dual_coef_               # (1, nSV)
-        SV = model.support_vectors_           # (nSV, n_features=celltypes)
-        w = np.dot(coef, SV).ravel().astype(np.float32)  # celltypes
+        model = NuSVR(kernel='precomputed', nu=nu_val)
+        model.fit(kernel, y)
+        w = model.dual_coef_[0] @ X[model.support_]
         w[w < 0] = 0.0                        # clamp negatives
 
         s = w.sum()
         if s <= 0:
             # fallback to uniform weights to avoid NaNs
-            w_use = np.full_like(w, 1.0 / max(len(w), 1), dtype=np.float32)
+            w_use = np.full_like(w, 1.0 / max(len(w), 1))
             w_raw = w_use
             s = float(w_raw.sum())
         else:
@@ -146,9 +166,8 @@ def core_alg(X: np.ndarray, y: np.ndarray, absolute=False, abs_method='sig.score
         rmse = float(np.sqrt(np.mean((k - y) ** 2)))
         r = corr_pearson_fast(k, y)
 
-        if (rmse < best_rmse) or (rmse == best_rmse and r > best_corr):
+        if rmse < best_rmse:
             best_rmse = rmse
-            best_corr = r
             best = (w_use, w_raw, s, rmse, r)
 
     return {
@@ -160,44 +179,92 @@ def core_alg(X: np.ndarray, y: np.ndarray, absolute=False, abs_method='sig.score
     }
 
 # -------------------- permutation helpers --------------------
-def _one_perm_mixr(X: np.ndarray, Y_flat: np.ndarray, absolute: bool, abs_method: str, seed: int):
-    """
-    One permutation draw: sample a gene-length vector with replacement
-    from the flattened mixture, z-score it, solve, and return correlation.
-    """
-    rng = np.random.default_rng(seed)
-    idx = rng.integers(0, Y_flat.size, size=X.shape[0], dtype=np.int64)
-    yr = zscore1d(Y_flat[idx])
-    return core_alg(X, yr, absolute, abs_method)["mix_r"]
+def _r_uniform_words(seed: int):
+    """High 16 bits of successive R Mersenne-Twister uniforms."""
+    # set.seed() warms up the LCG 50 times, then overwrites the first
+    # generated word with the MT position. The remaining 624 seed the state.
+    state = int(seed)
+    key = np.empty(624, dtype=np.uint32)
+    for i in range(51 + len(key)):
+        state = (69069 * state + 1) & 0xFFFFFFFF
+        if i >= 51:
+            key[i - 51] = state
+    mt = np.random.MT19937(0)
+    mt.state = {"bit_generator": "MT19937", "state": {"key": key, "pos": len(key)}}
+    while True:
+        yield from (mt.random_raw(4096) >> 16).tolist()
 
-def do_perm(perm: int, X: np.ndarray, Y: np.ndarray, absolute: bool, abs_method: str, n_jobs: int):
-    """
-    Build a null distribution of correlations using permutations.
-    Parallelizes across permutations. Returns a sorted 1D array.
-    Shows a progress bar if tqdm is available.
-    """
+
+def _r_sample_indices(population: int, size: int, words) -> np.ndarray:
+    """Zero-based R sample.int(population, size) with the R >= 3.6 rejection sampler."""
+    if not 0 <= size <= population:
+        raise ValueError("Cannot sample more positions than the population without replacement.")
+
+    def draw(limit):
+        bits = (limit - 1).bit_length()
+        mask = (1 << bits) - 1
+        while True:
+            value = next(words)
+            for _ in range(bits // 16):
+                value = (value << 16) | next(words)
+            value &= mask
+            if value < limit:
+                return value
+
+    indices = np.empty(size, dtype=np.intp)
+    if population > 10_000_000 and size <= population // 2:
+        # R uses sample2 for sparse draws from very large populations.
+        seen = set()
+        for i in range(size):
+            j = draw(population)
+            while j in seen:
+                j = draw(population)
+            seen.add(j)
+            indices[i] = j
+    else:
+        # Sparse partial shuffle, equivalent to swapping with the last entry.
+        swaps = {}
+        for i in range(size):
+            remaining = population - i
+            j = draw(remaining)
+            indices[i] = swaps.get(j, j)
+            swaps[j] = swaps.get(remaining - 1, remaining - 1)
+    return indices
+
+
+def _one_perm_mixr(X: np.ndarray, Y_flat: np.ndarray, absolute: bool, abs_method: str,
+                   indices: np.ndarray, kernel):
+    yr = zscore1d(Y_flat[indices])
+    return core_alg(X, yr, absolute, abs_method, kernel)["mix_r"]
+
+
+def do_perm(perm: int, X: np.ndarray, Y: np.ndarray, absolute: bool, abs_method: str,
+            n_jobs: int, kernel=None, seed: int = 123):
+    """Generate IOBR's null correlations from one ordered stream of draws."""
     if perm <= 0:
         return None
-    Y_flat = Y.ravel().astype(np.float32, copy=False)
+    Y_flat = Y.ravel(order="F")
+    if kernel is None:
+        kernel = _linear_kernel(X)
 
-    from numpy.random import SeedSequence
-    child_seqs = SeedSequence().spawn(int(perm))
-    seeds = [int(cs.generate_state(1)[0]) for cs in child_seqs]
-
-    # Progress bar integrated with joblib (works with or without tqdm.contrib)
+    # Draw in submission order so scheduling cannot change the null distribution.
+    words = _r_uniform_words(seed)
+    draws = (_r_sample_indices(Y_flat.size, X.shape[0], words) for _ in range(perm))
     with tqdm_joblib(tqdm(total=perm, desc="Permutations", unit="perm",
                           dynamic_ncols=True, mininterval=0.2)):
         mixr_dist = Parallel(n_jobs=max(1, int(n_jobs)), prefer="threads")(
-            delayed(_one_perm_mixr)(X, Y_flat, absolute, abs_method, s) for s in seeds
+            delayed(_one_perm_mixr)(X, Y_flat, absolute, abs_method, indices, kernel)
+            for indices in draws
         )
-    return np.sort(np.asarray(mixr_dist, dtype=np.float32))
+    return np.sort(mixr_dist)
 
 # -------------------- public API --------------------
-def cibersort(input_path, perm=100, QN=True, absolute=False, abs_method='sig.score', n_jobs=1):
+def cibersort(input_path, perm=100, QN=False, absolute=False, abs_method='sig.score', n_jobs=1, *, seed=123):
     """
     Run CIBERSORT-like deconvolution.
     - input_path: mixture matrix file (rows=genes, cols=samples)
     - perm: number of permutations for p-value estimation
+    - seed: integer permutation seed (123 matches the IOBR benchmark)
     - QN: apply quantile normalization (typical for microarrays; often False for RNA-seq)
     - absolute / abs_method: absolute mode options (compatible naming only)
     - n_jobs: parallel workers for permutations and per-sample solving
@@ -207,9 +274,14 @@ def cibersort(input_path, perm=100, QN=True, absolute=False, abs_method='sig.sco
     resource_pkg = 'iobrpy.resources'
     lm22_path = files(resource_pkg).joinpath('lm22.txt')
     # Robust whitespace parsing for LM22 (space-delimited text)
-    sig_df = pd.read_csv(lm22_path, sep=r'\s+', engine='python', index_col=0)
-    # Auto-detect CSV/TSV for mixture; supports gz
-    mix_df = pd.read_csv(input_path, sep=None, engine='python', index_col=0)
+    sig_df = pd.read_csv(lm22_path, sep=r'\s+', float_precision='round_trip', index_col=0)
+    # Sniff as before, then preserve decimal input precision with the C parser.
+    with get_handle(input_path, 'r', compression='infer', encoding='utf-8-sig') as handles:
+        stream = handles.handle
+        header = next((line for line in stream if line.strip()), '')
+        delimiter = csv.Sniffer().sniff(header).delimiter
+        stream.seek(0)
+        mix_df = pd.read_csv(stream, sep=delimiter, float_precision='round_trip', index_col=0)
     print(f"Loading mixture matrix from: {input_path} (this may take a while)...", flush=True)
     print(f"Mixture matrix loaded: {mix_df.shape[0]} genes × {mix_df.shape[1]} samples.", flush=True)
 
@@ -247,25 +319,22 @@ def cibersort(input_path, perm=100, QN=True, absolute=False, abs_method='sig.sco
     Y = Y.astype(np.float64, copy=False)               # G x N
 
     # 8) Standardize signature globally (mean/std over all entries)
-    X_mean = X.mean(dtype=np.float64)
-    X_std = X.std(dtype=np.float64, ddof=1)
-    if X_std == 0.0:
+    if X.max() == X.min():
         raise ValueError("Signature matrix has zero variance.")
-    X = (X - X_mean) / X_std
-    X = X.astype(np.float64, copy=False)
+    X = zscore1d(X)
+    kernel = _linear_kernel(X)
 
     # 9) Z-score mixture per sample (column-wise)
-    Yz = (Y - Y.mean(axis=0, keepdims=True)) / (Y.std(axis=0, keepdims=True, ddof=1) + 1e-12)
-    Yz = Yz.astype(np.float64, copy=False)
+    Yz = np.column_stack([zscore1d(column) for column in Y.T])
 
     # 10) Build null distribution via permutations (parallel with progress)
-    nulldist = do_perm(perm, X, Y, absolute, abs_method, n_jobs=n_jobs)
+    nulldist = do_perm(perm, X, Y, absolute, abs_method, n_jobs=n_jobs, kernel=kernel, seed=seed)
 
     # 11) Solve each sample in parallel (with progress)
     _, N = Yz.shape
 
     def _solve_one(i):
-        res = core_alg(X, Yz[:, i], absolute, abs_method)
+        res = core_alg(X, Yz[:, i], absolute, abs_method, kernel)
         return (
             res["w"],
             res.get("w_raw", res["w"]),
@@ -283,15 +352,13 @@ def cibersort(input_path, perm=100, QN=True, absolute=False, abs_method='sig.sco
     # 10) Assemble results
     weights_norm = [o[0] for o in outs]
     weights_raw = [o[1] for o in outs]
-    raw_sums = np.array([o[2] for o in outs], dtype=np.float32)
-    rs = np.array([o[3] for o in outs], dtype=np.float32)
-    rmses = np.array([o[4] for o in outs], dtype=np.float32)
+    raw_sums = np.array([o[2] for o in outs])
+    rs = np.array([o[3] for o in outs])
+    rmses = np.array([o[4] for o in outs])
 
     if nulldist is not None:
-        # One-sided p-value: count(null >= r) / perm
-        # Use direct counting to avoid any precision quirks from searchsorted
-        counts = (nulldist[np.newaxis, :] >= rs[:, np.newaxis]).sum(axis=1)
-        pvals = counts / len(nulldist)
+        # IOBR uses the one-based rank of the closest null correlation.
+        pvals = [1 - (np.argmin(np.abs(nulldist - r)) + 1) / len(nulldist) for r in rs]
     else:
         pvals = np.full(N, 9999.0, dtype=np.float32)
 
@@ -324,7 +391,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", required=True, dest="input_path", help="Path to mixture file")
     parser.add_argument("--perm", type=int, default=100, help="Number of permutations")
-    parser.add_argument("--QN", type=lambda x: x.lower() == "true", default=True, help="Quantile normalization (True/False)")
+    parser.add_argument("--QN", type=lambda x: x.lower() == "true", default=False,
+                        help="Quantile normalization (True/False, default: False)")
     parser.add_argument("--absolute", type=lambda x: x.lower() == "true", default=False, help="Absolute mode (True/False)")
     parser.add_argument("--abs_method", default="sig.score", choices=['sig.score', 'no.sumto1'], help="Absolute scoring method")
     parser.add_argument("--threads", type=int, default=1, help="Number of parallel threads (default=1)")

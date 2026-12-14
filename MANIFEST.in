@@ -16,6 +16,7 @@ recursive-include agent-harness/iobrpy_result *.py
 recursive-include agent-harness/iobrpy_result/agent_assets *
 
 prune recipe
+prune scripts
 prune tests
 prune build
 prune dist

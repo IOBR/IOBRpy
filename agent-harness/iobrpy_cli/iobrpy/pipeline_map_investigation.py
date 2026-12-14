@@ -5,13 +5,13 @@ Runtime hooks stay on the original module to preserve its public integration API
 
 from __future__ import annotations
 
-import fnmatch
 import os
 from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from . import pipeline_map as _host
+from .pipeline_map_scan import _pattern_matcher, _resolve_focus_roots, _scan_entry_kind
 
 
 def _auto_investigation_reason_ids(payload: Dict[str, Any]) -> List[str]:
@@ -32,7 +32,7 @@ def _auto_investigation_reason_ids(payload: Dict[str, Any]) -> List[str]:
 
 def _function_result_source_labels(source_id: str) -> Tuple[str, str]:
     labels = {
-        "iobrpy_confirmed_results": ("IOBRpy-confirmed", "IOBRpy 已确认"),
+        "content_compatible_results": ("Content-compatible", "内容匹配"),
         "agent_inferred_existing_results": ("Existing results inferred", "已推断存在结果"),
         "external_tool_results": ("External-tool results", "外部工具结果"),
         "pending": ("Not yet confirmed", "尚未确认"),
@@ -73,7 +73,7 @@ def _function_investigation_records(
                     "finding_count": 0,
                     "bucket_counts": {},
                     "bucket_paths": {
-                        "iobrpy_confirmed_results": [],
+                        "content_compatible_results": [],
                         "agent_inferred_existing_results": [],
                         "external_tool_results": [],
                     },
@@ -99,8 +99,8 @@ def _function_result_source_id(
     investigation_record: Optional[Dict[str, Any]] = None,
 ) -> str:
     bucket_counts = (investigation_record or {}).get("bucket_counts", {})
-    if status == "confirmed_by_content" or bucket_counts.get("iobrpy_confirmed_results"):
-        return "iobrpy_confirmed_results"
+    if status == "confirmed_by_content" or bucket_counts.get("content_compatible_results"):
+        return "content_compatible_results"
     if status in {"likely_iobrpy_result", "reusable_result"} or bucket_counts.get("agent_inferred_existing_results"):
         return "agent_inferred_existing_results"
     if bucket_counts.get("external_tool_results"):
@@ -330,7 +330,7 @@ def _refresh_payload_from_function_detections(payload: Dict[str, Any]) -> Dict[s
                 strong_detected.add(stage_id)
                 content_verified_stage_ids.add(stage_id)
                 strong_evidence.setdefault(stage_id, [])
-                for evidence in detection.get("evidence", []):
+                for evidence in detection.get("matched_by_content", []):
                     if evidence not in strong_evidence[stage_id]:
                         strong_evidence[stage_id].append(evidence)
         elif detection.get("status") in {"likely_iobrpy_result", "reusable_result"}:
@@ -342,7 +342,7 @@ def _refresh_payload_from_function_detections(payload: Dict[str, Any]) -> Dict[s
                         weak_evidence[stage_id].append(evidence)
 
     supported_weak = _host._resolve_supported_weak_stages(strong_detected, weak_detected, stage_index)
-    completed = _host._closure_with_implies(strong_detected | supported_weak, stage_index)
+    completed = strong_detected | supported_weak
     ordered_completed = _host._ordered_stage_ids(completed)
     current_stage = _host._find_current_stage(completed, stage_index)
     current_label = _host._localized_copy_value(_host._stage_copy(current_stage, stage_index), "label") if current_stage else "Unclassified"
@@ -454,6 +454,7 @@ def _refresh_payload_from_function_detections(payload: Dict[str, Any]) -> Dict[s
             "weak_hint_stages": _host._ordered_stage_ids(weak_detected - supported_weak - strong_detected),
             "detected_stages": _host._ordered_stage_ids(strong_detected | supported_weak),
             "completed_stages": ordered_completed,
+            "inferred_stages": _host._ordered_stage_ids(_host._closure_with_implies(completed, stage_index) - completed),
             "completed_stage_labels": _ordered_labels(ordered_completed, stage_index),
             "completed_stage_labels_zh": _ordered_labels(ordered_completed, stage_index, language="zh"),
             "completed_stage_summaries": _host._stage_summary_list(ordered_completed, stage_index, completed=True),
@@ -584,14 +585,14 @@ def _preview_excerpt(preview: str, *, max_lines: int = 3, max_chars: int = 240) 
 
 def _investigation_target_path_matches(relpath: str, target: Dict[str, Any]) -> Tuple[List[str], List[str]]:
     lower = relpath.lower()
-    basename = Path(relpath).name.lower()
+    basename = lower.rsplit("/", 1)[-1]
     if target.get("id") == "raw_data":
         if not _host._looks_like_raw_fastq_path(relpath):
             return [], []
         matched_patterns = [
             pattern
             for pattern in target.get("filename_patterns", [])
-            if fnmatch.fnmatch(lower, pattern.lower()) or fnmatch.fnmatch(basename, pattern.lower())
+            if _pattern_matcher(pattern)(lower) or _pattern_matcher(pattern)(basename)
         ]
         return ["raw FASTQ-like filename"], _host._dedupe_terms(matched_patterns)
     matched_terms = [
@@ -602,7 +603,7 @@ def _investigation_target_path_matches(relpath: str, target: Dict[str, Any]) -> 
     matched_patterns = [
         pattern
         for pattern in target.get("filename_patterns", [])
-        if fnmatch.fnmatch(lower, pattern.lower()) or fnmatch.fnmatch(basename, pattern.lower())
+        if _pattern_matcher(pattern)(lower) or _pattern_matcher(pattern)(basename)
     ]
 
     if not matched_terms and target.get("id") == "tpm_matrix_ready" and any(token in basename for token in ("matrix", "expr", "expression", "tpm", "fpkm", "rpkm", "abundance")):
@@ -690,6 +691,8 @@ def _build_existing_result_finding(
             confirmed_related_function_ids.append(function_id)
 
     external_hint_ids = _candidate_external_hint_ids(relpath, preview)
+    if "hla_typing" in confirmed_related_function_ids and _host._has_native_hla_result_evidence([relpath], preview_texts):
+        external_hint_ids = [hint for hint in external_hint_ids if hint != "external_hla"]
     external_hint_details = [
         detail
         for detail in (
@@ -702,8 +705,8 @@ def _build_existing_result_finding(
         bucket_id = "external_tool_results"
         rationale = "Matched external-tool-like path or content patterns outside a native IOBRpy context."
     elif confirmed_related_function_ids:
-        bucket_id = "iobrpy_confirmed_results"
-        rationale = f"Matched native IOBRpy-like content/context for: {', '.join(confirmed_related_function_ids)}."
+        bucket_id = "content_compatible_results"
+        rationale = f"Matched file structure and context for: {', '.join(confirmed_related_function_ids)}."
     else:
         bucket_id = "agent_inferred_existing_results"
         rationale = "Matched targeted search terms, filename patterns, or content signatures, but native IOBRpy confirmation is still incomplete."
@@ -823,16 +826,25 @@ def investigate_existing_results(
     truncated = False
 
     root = path.resolve()
-    focus_roots = list(payload.get("scan", {}).get("focus_roots") or list(focus or []))
+    requested = payload.get("requested_scan_limits", {}).get("focus", focus)
+    focus_roots = _resolve_focus_roots(root, requested or payload.get("scan", {}).get("focus_roots", []))
     queue_entries: List[Tuple[Path, Path, int]] = []
     for focus_root in focus_roots:
         rel_dir = Path(str(focus_root))
         absolute_dir = root / rel_dir
         if absolute_dir.exists() and absolute_dir.is_dir():
             queue_entries.append((absolute_dir, rel_dir, len(rel_dir.parts)))
-    queue = deque(queue_entries or [(root, Path(), 0)])
+    # In an explicit investigation, inferred focus is a priority, not an
+    # exclusion. A user-specified focus remains scoped to those branches.
+    if not queue_entries or (not requested and not auto_triggered):
+        queue_entries.append((root, Path(), 0))
+    queue = deque(queue_entries)
+    seen_dirs: Set[Path] = set()
     while queue:
         current_path, rel_dir, depth = queue.popleft()
+        if current_path in seen_dirs:
+            continue
+        seen_dirs.add(current_path)
         try:
             with os.scandir(current_path) as iterator:
                 entries = sorted(list(iterator), key=lambda item: item.name)
@@ -842,7 +854,13 @@ def investigate_existing_results(
         for entry in entries:
             relpath = Path(entry.name) if not rel_dir.parts else rel_dir / entry.name
             normalized_relpath = _host._normalize_relpath(relpath)
-            if entry.is_dir(follow_symlinks=False):
+            try:
+                entry_kind = _scan_entry_kind(entry)
+            except OSError:
+                continue
+            if entry_kind is None:
+                continue
+            if entry_kind == "dir":
                 if depth < search_max_depth:
                     queue.append((current_path / entry.name, relpath, depth + 1))
                 continue
@@ -875,6 +893,8 @@ def investigate_existing_results(
                     ]
 
             for target_id in _host._dedupe_terms(list(path_matches.keys()) + content_target_ids, limit=100):
+                if target_id == "tpm_matrix_ready" and target_id not in content_target_ids:
+                    continue
                 if target_counts.get(target_id, 0) >= max_findings_per_target:
                     continue
                 if not _host._filter_item_specific_evidence(target_id, [normalized_relpath]):

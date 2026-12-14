@@ -7,6 +7,7 @@ from iobrpy.workflow.prepare_salmon import prepare_salmon_tpm as prepare_salmon_
 from iobrpy.workflow.count2tpm import count2tpm as count2tpm_main
 from iobrpy.workflow.anno_eset import main as anno_eset_main
 from iobrpy.workflow.calculate_sig_score import calculate_sig_score as calculate_sig_score_main
+from iobrpy.workflow.calculate_sig_score import read_score_matrix
 from iobrpy.workflow.cibersort import cibersort as cibersort_main
 from iobrpy.workflow.IPS import main as IPS_main
 from iobrpy.workflow.estimate import estimate_score as estimate_score_main
@@ -34,7 +35,7 @@ from iobrpy.workflow.hla_typing import main as hla_typing_main
 from iobrpy.bayesprism.bayesprism import main as bayesprism_main
 from iobrpy.workflow import suppa as suppa_mod
 
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 
 def main():
     parser = argparse.ArgumentParser(
@@ -140,8 +141,8 @@ def main():
                     help='Path to mixture file (CSV or TSV)')
     p5.add_argument('--perm', type=int, default=100,
                     help='Number of permutations')
-    p5.add_argument('--QN', type=lambda x: x.lower() == 'true', default=True,
-                    help='Quantile normalization (True/False)')
+    p5.add_argument('--QN', type=lambda x: x.lower() == 'true', default=False,
+                    help='Quantile normalization (True/False, default: False)')
     p5.add_argument('--absolute', type=lambda x: x.lower() == 'true', default=False,
                     help='Absolute mode (True/False)')
     p5.add_argument('--abs_method', default='sig.score',
@@ -392,7 +393,8 @@ def main():
         help='Signature scoring + immune deconvolution + LR_cal from TPM'
     )
     p_tme.add_argument('-i', '--input', required=True,
-                       help='TPM matrix (genes x samples). CSV/TSV/.gz supported.')
+                       help='Linear TPM matrix (genes x samples). CSV/TSV/.gz supported. '
+                            'ESTIMATE and MCP-counter receive log2(TPM + 1) internally.')
     p_tme.add_argument('-o', '--output', required=True,
                        help='Output directory (01-signatures, 02-tme, 03-LR_cal).')
     p_tme.add_argument('--threads', type=int, default=1,
@@ -430,12 +432,12 @@ def main():
         dest='threads',
         type=int,
         default=8,
-        help='Number of CPU cores for BayesPrism (n_cores).'
+        help='Maximum CPU cores for the full BayesPrism run (minimum 1).'
     )
     p_bp.add_argument(
         '--sc_dat',
         dest='sc_dat',
-        help='Custom single-cell count matrix (genes x cells).',
+        help='Custom count matrix (cells x genes): CSV/TSV, optionally gzipped (.csv.gz, .tsv.gz, .gz).',
     )
     p_bp.add_argument(
         '--cell_state_labels',
@@ -536,18 +538,7 @@ def main():
         _sys.argv = _sys_argv_orig
 
     elif args.command == 'calculate_sig_score':
-        ext = Path(args.input_path).suffix.lower()
-        if ext == '.csv':
-            eset_df = pd.read_csv(args.input_path, sep=',', index_col=0)
-        elif ext == '.txt':
-            eset_df = pd.read_csv(args.input_path, sep='\t', index_col=0)
-        else:
-            eset_df = pd.read_csv(
-                args.input_path,
-                sep=None,
-                engine='python',
-                index_col=0
-            )
+        eset_df = read_score_matrix(args.input_path)
         scores_df = calculate_sig_score_main(
             eset_df,
             args.signature,

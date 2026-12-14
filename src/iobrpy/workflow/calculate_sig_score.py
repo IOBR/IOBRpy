@@ -1,16 +1,14 @@
 #!/usr/bin/env python
 import argparse
-import warnings
+import csv
 import pandas as pd
 import numpy as np
+from scipy.stats import rankdata
 from sklearn.decomposition import PCA
 from importlib.resources import files
+from pathlib import Path
 from joblib import Parallel, delayed
-
-try:
-    import gseapy as gp
-except ImportError:
-    gp = None
+from threadpoolctl import threadpool_limits
 
 try:
     from tqdm.auto import tqdm
@@ -55,6 +53,8 @@ def _merge_signature_groups(all_sigs, signature_names):
         if not isinstance(sig_dict, dict):
             raise KeyError(f"Signature group '{grp}' must map to dict(name->genes) in the pickle.")
         for sig_name, genes in sig_dict.items():
+            if isinstance(genes, str):
+                genes = [genes]
             if sig_name in combined:
                 if set(combined[sig_name]) == set(genes):
                     continue
@@ -72,9 +72,23 @@ def load_signatures(pkl_path):
     """Load signature collections from a pickle file."""
     return pd.read_pickle(pkl_path)
 
+def read_score_matrix(path):
+    """Preserve adjacent expression values and ties when parsing decimal text."""
+    suffixes = [s.lower() for s in Path(path).suffixes]
+    if suffixes and suffixes[-1] in {'.gz', '.bz2', '.xz', '.zip', '.zst'}:
+        suffixes.pop()
+    formats = {'.csv': ',', '.tsv': '\t', '.txt': '\t'}
+    if suffixes and suffixes[-1] in formats:
+        return pd.read_csv(path, sep=formats[suffixes[-1]], index_col=0, float_precision='round_trip')
+    with pd.io.common.get_handle(path, 'r', compression='infer') as handles:
+        stream = handles.handle
+        delimiter = csv.Sniffer().sniff(stream.readline(), delimiters=',\t;| ').delimiter
+        stream.seek(0)
+        return pd.read_csv(stream, sep=delimiter, index_col=0, float_precision='round_trip')
+
 def _log2eset_like(eset: pd.DataFrame) -> pd.DataFrame:
     """Emulate R's log2eset heuristic (only log when distribution suggests it)."""
-    q = np.quantile(eset.values, [0.0, 0.25, 0.5, 0.75, 0.99, 1.0])
+    q = np.nanquantile(eset.values, [0.0, 0.25, 0.5, 0.75, 0.99, 1.0])
     log_judge = (
         (q[4] > 100)
         or (q[5] - q[0] > 50 and q[1] > 0)
@@ -118,7 +132,7 @@ def filter_signatures(sig_dict, eset, min_genes):
     """Keep only signatures with at least min_genes present in eset."""
     out = {}
     for name, genes in sig_dict.items():
-        present = [g for g in genes if g in eset.index]
+        present = [g for g in dict.fromkeys(genes) if g in eset.index]
         if default_debug:
             print(f"DEBUG: {name}: {len(present)} genes in eset")
         if len(present) >= min_genes:
@@ -132,7 +146,6 @@ def sig_score_pca(eset, sig_dict, mini_gene_count, adjust_eset, parallel_size=1)
     Parallel PCA implementation: one PCA (PC1) per signature.
     Preserves original semantics (center+scale per gene, PCA(1), flip by corr with mean expression).
     """
-    pdata = pd.DataFrame({'ID': eset.columns})
     eset2 = preprocess_eset(eset, adjust_eset)
 
     min_size = max(mini_gene_count, 2)
@@ -141,11 +154,7 @@ def sig_score_pca(eset, sig_dict, mini_gene_count, adjust_eset, parallel_size=1)
     items = list(sigs.items())
 
     def _one(name, genes):
-        valid = sorted(set(genes) & set(eset2.index))
-        if len(valid) < 2:
-            # Fallback: all zeros if not enough genes
-            return name, np.zeros(len(eset2.columns), dtype=float)
-        tmp = eset2.loc[valid]               # genes × samples
+        tmp = eset2.loc[genes]
         mat = tmp.T                          # samples × genes
         # z-score by gene
         mat = mat.sub(mat.mean(axis=0), axis=1)
@@ -154,22 +163,22 @@ def sig_score_pca(eset, sig_dict, mini_gene_count, adjust_eset, parallel_size=1)
         pca = PCA(n_components=1, svd_solver='full', random_state=0)
         pc1 = pca.fit_transform(mat.values)[:, 0]   # length = n_samples
 
-        mean_expr = tmp.mean(axis=0).values         # length = n_samples
-        # Spearman was heavy; Pearson on standardized data equals Spearman rank corr approx. Keep Pearson as original.
-        corr = np.corrcoef(pc1, mean_expr)[0, 1]
-        direction = np.sign(corr) if not np.isnan(corr) else 1.0
-        return name, (pc1 * direction)
+        # IOBR orients PC1 by Pearson correlation with the unscaled gene mean.
+        # When the mean is constant R returns NA; the SVD sign is arbitrary.
+        mean_expr = tmp.mean(axis=0).to_numpy()
+        if np.ptp(mean_expr) == 0 or np.ptp(pc1) == 0:
+            return name, np.full(len(pc1), np.nan)
+        return name, pc1 * np.sign(np.corrcoef(pc1, mean_expr)[0, 1])
 
     if parallel_size and parallel_size > 1:
-        results = Parallel(n_jobs=int(parallel_size), prefer="processes")(
-            delayed(_one)(name, genes) for name, genes in tqdm(items, desc="PCA signatures", unit="sig")
-        )
+        with threadpool_limits(limits=1, user_api='blas'):
+            results = Parallel(n_jobs=int(parallel_size), prefer="threads")(
+                delayed(_one)(name, genes) for name, genes in tqdm(items, desc="PCA signatures", unit="sig")
+            )
     else:
         results = [ _one(name, genes) for name, genes in tqdm(items, desc="PCA signatures", unit="sig") ]
 
-    for name, vec in results:
-        pdata[name] = vec
-
+    pdata = pd.DataFrame(dict(results), index=eset.columns.rename('ID')).reset_index()
     # TME contrasts (unchanged)
     if {'TMEscoreA_CIR','TMEscoreB_CIR'}.issubset(sigs):
         pdata['TMEscore_CIR'] = pdata['TMEscoreA_CIR'] - pdata['TMEscoreB_CIR']
@@ -217,91 +226,63 @@ def sig_score_zscore(eset, sig_dict, mini_gene_count, adjust_eset, parallel_size
     return pdata
 
 def sig_score_ssgsea(eset, sig_dict, mini_gene_count, adjust_eset, parallel_size):
-    if gp is None:
-        raise ImportError("gseapy required for ssGSEA")
-    # Preprocess like R
-    eset2 = preprocess_eset(eset, adjust_eset)
-    # First filter with original threshold
-    sigs = filter_signatures(sig_dict, eset2, mini_gene_count)
-    # Then enforce min_size >= 5
-    min_size = max(mini_gene_count, 5)
-    sigs = filter_signatures(sig_dict, eset2, min_size)
+    expression = preprocess_eset(eset, adjust_eset)
+    if expression.index.has_duplicates:
+        expression = expression.groupby(level=0, sort=False).mean()
+    sigs = filter_signatures(sig_dict, expression, max(mini_gene_count, 5))
+    samples = expression.columns.rename('ID')
+    if not sigs:
+        return pd.DataFrame({'ID': samples})
 
-    # Run ssGSEA with R-aligned parameters
-    print("Running ssGSEA (this may take a while)...")
-    ss = gp.ssgsea(
-        data=eset2,
-        gene_sets=sigs,
-        outdir=None,
-        sample_norm_method='rank',    # rank-based kernel = Gaussian
-        permutation_num=0,
-        no_plot=True,
-        threads=parallel_size,
-        min_size=min_size,
-        ssgsea_norm=True
-    )
+    n_genes = len(expression)
+    sizes = np.array([len(genes) for genes in sigs.values()])
+    if np.any(sizes == n_genes):
+        raise ValueError("ssGSEA requires at least one background gene outside each signature.")
+    offsets = np.r_[0, np.cumsum(sizes[:-1])]
+    members = expression.index.get_indexer([gene for genes in sigs.values() for gene in genes])
+    values = expression.to_numpy(dtype=float)
+    descending = np.arange(n_genes, 0, -1)
+    total_positions = n_genes * (n_genes + 1) / 2
 
-    # Pivot to samples × terms, keep Term as columns
-    nes = ss.res2d.pivot(index='Term', columns='Name', values='NES').T.reset_index()
-    nes.rename(columns={'Name': 'ID'}, inplace=True)
+    def score_sample(column):
+        # GSVA truncates average ranks to integers and resolves ties in input
+        # gene order. Each position is the number of walk steps it contributes.
+        sample = values[:, column]
+        present = ~np.isnan(sample)
+        ranks = np.full(n_genes, np.nan)
+        ranks[present] = np.floor(rankdata(sample[present], method='average'))
+        order = np.argsort(-ranks, kind='stable')
+        positions = np.empty(n_genes, dtype=np.intp)
+        positions[order] = descending
+        hits = positions[members]
+        weights = ranks[members] ** 0.25
+        weighted_hits = np.add.reduceat(hits * weights, offsets) / np.add.reduceat(weights, offsets)
+        misses = (total_positions - np.add.reduceat(hits, offsets)) / (n_genes - sizes)
+        return weighted_hits - misses
 
-    if 'TMEscoreA_CIR' in nes.columns and 'TMEscoreB_CIR' in nes.columns:
-        nes['TMEscore_CIR'] = nes['TMEscoreA_CIR'] - nes['TMEscoreB_CIR']
-    if 'TMEscoreA_plus' in nes.columns and 'TMEscoreB_plus' in nes.columns:
-        nes['TMEscore_plus'] = nes['TMEscoreA_plus'] - nes['TMEscoreB_plus']
-    return nes
+    scores = np.asarray(Parallel(n_jobs=max(1, parallel_size or 1), prefer='threads')(
+        delayed(score_sample)(j) for j in range(len(samples))))
+    # One range across all signatures and samples, before the TME contrasts.
+    if not np.isfinite(scores).any():
+        raise ValueError("Cannot normalize ssGSEA scores without any finite enrichment scores.")
+    with np.errstate(divide='ignore', invalid='ignore'):
+        scores /= np.nanmax(scores) - np.nanmin(scores)
+    result = pd.DataFrame(scores, index=samples, columns=list(sigs))
+    for suffix in ('CIR', 'plus'):
+        a, b = f'TMEscoreA_{suffix}', f'TMEscoreB_{suffix}'
+        if a in result and b in result:
+            result[f'TMEscore_{suffix}'] = result[a] - result[b]
+    return result.sort_index().reset_index()
+
 
 def sig_score_integration(eset, sig_dict, mini_gene_count, adjust_eset, parallel_size):
-    filtered_sigs = {
-        name: [g for g in genes if g in eset.index]
-        for name, genes in sig_dict.items()
-        if len([g for g in genes if g in eset.index]) >= mini_gene_count
-    }
+    p = sig_score_pca(eset, sig_dict, mini_gene_count, adjust_eset, parallel_size)
+    z = sig_score_zscore(eset, sig_dict, mini_gene_count, adjust_eset)
+    s = sig_score_ssgsea(eset, sig_dict, mini_gene_count, adjust_eset, parallel_size)
+    return pd.concat([p.set_index('ID').add_suffix('_PCA'),
+                      z.set_index('ID').add_suffix('_zscore'),
+                      s.set_index('ID').add_suffix('_ssGSEA')], axis=1).reset_index()
 
-    p = sig_score_pca(eset, filtered_sigs, mini_gene_count, adjust_eset)
-    p = p.set_index('ID').add_suffix('_PCA')
-
-    z = sig_score_zscore(eset, filtered_sigs, mini_gene_count, adjust_eset)
-    z = z.set_index('ID').add_suffix('_zscore')
-
-    if gp is None or not filtered_sigs:
-        reason = (
-            "gseapy is not available"
-            if gp is None
-            else f"no signatures passed the mini_gene_count={mini_gene_count} filter"
-        )
-        warnings.warn(
-            "Skipping ssGSEA in integration scoring because "
-            f"{reason}; returning PCA and z-score results only.",
-            RuntimeWarning,
-            stacklevel=2,
-        )
-        return pd.concat([p, z], axis=1).reset_index()
-
-    eset2 = preprocess_eset(eset, adjust_eset)
-
-    print("Running ssGSEA (this may take a while)...")
-    ss = gp.ssgsea(
-        data=eset2,
-        gene_sets=filtered_sigs,
-        outdir=None,
-        sample_norm_method='rank',
-        permutation_num=0,
-        no_plot=True,
-        threads=parallel_size,
-        min_size=mini_gene_count,
-        ssgsea_norm=True
-    )
-    nes = ss.res2d.pivot(index='Term', columns='Name', values='NES').T.reset_index()
-    nes.rename(columns={'Name': 'ID'}, inplace=True)
-
-    if 'TMEscoreA_CIR' in nes.columns and 'TMEscoreB_CIR' in nes.columns:
-        nes['TMEscore_CIR'] = nes['TMEscoreA_CIR'] - nes['TMEscoreB_CIR']
-    if 'TMEscoreA_plus' in nes.columns and 'TMEscoreB_plus' in nes.columns:
-        nes['TMEscore_plus'] = nes['TMEscoreA_plus'] - nes['TMEscoreB_plus']
-    s = nes.set_index('ID').add_suffix('_ssGSEA')
-
-    return pd.concat([p, z, s], axis=1).reset_index()
 
 def calculate_sig_score(eset, signature_names, method, mini_gene_count, adjust_eset, parallel_size):
     resource_pkg = 'iobrpy.resources'
@@ -378,7 +359,7 @@ def main():
         print("DEBUG args:", vars(args))
 
     # load expression
-    eset = pd.read_csv(args.input_matrix, sep=None, engine='python', index_col=0)
+    eset = read_score_matrix(args.input_matrix)
     if args.debug:
         print("DEBUG eset shape:", eset.shape)
 

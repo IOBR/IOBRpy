@@ -14,11 +14,11 @@
 
 ## Documentation
 
+For a complete FASTQ-to-TME example, see the [IOBRpy online tutorial](https://iobr.github.io/IOBRpy_book/).
+
 A complete documentation for IOBRpy can be found at https://iobr.github.io/IOBRpy/.
 
 **Preprint:** The preprint of this work is now available on [bioRxiv](https://doi.org/10.64898/2026.07.17.739055).
-
-For a complete FASTQ-to-TME example, see the [IOBRpy online tutorial](https://iobr.github.io/IOBRpy_book/).
 
 ---
 
@@ -109,9 +109,16 @@ docker pull hhn123123/iobrpy:latest
 
 ---
 
-## Agent Bootstrap
+## AI Agent Setup
 
-If you want coding agents to discover `iobrpy-cli` and the result-visualization skill without repeating them in every prompt, install the packaged agent integrations once:
+IOBRpy can be run directly from the command line, or interactively through an AI coding agent such as Claude Code or Codex. For readers new to agentic workflows, the four components used in this setup are:
+
+- **AI agent**: A general-purpose large-language-model command-line assistant (such as Claude Code or Codex) that can inspect local project directories and run tools from natural-language instructions.
+- **AI skills**: A general mechanism supported by coding agents for loading reusable Markdown instruction modules (`SKILL.md` and reference guides) for specialized tasks. IOBRpy provides paired skills containing immuno-oncology workflow rules, parameter constraints, and result-review guidelines.
+- **MCP (Model Context Protocol) server**: An open protocol that lets AI agents call external tools through structured interfaces. IOBRpy ships a local Python MCP server (`iobrpy-cli-mcp`) exposing directory scanning, parameter checking, and command-execution helpers.
+- **Plugins / slash commands**: Client-specific packaging and command shortcuts supported by tools such as Claude Code and Codex. IOBRpy installs these integrations so you can trigger its paired skills directly via `/iobrpy` and `/iobrpy-result`.
+
+After installing [Claude Code](https://github.com/anthropics/claude-code) and/or [Codex CLI](https://github.com/openai/codex), run one of the commands below once to register the IOBRpy skills, plugins, and MCP server automatically:
 
 ```bash
 # Claude Code: install `/iobrpy`, `/iobrpy-result`, and MCP registration
@@ -138,7 +145,7 @@ IOBRpy provides two agent entrypoints:
 - `/iobrpy` helps you inspect input data, choose the right IOBRpy workflow, and prepare or run commands.
 - `/iobrpy-result` is for finished outputs. It helps summarize, audit, interpret, compare, and visualize IOBRpy result directories or result tables.
 
-In short, use `/iobrpy` before or during analysis, and use `/iobrpy-result` after results have been generated.
+In short, use `/iobrpy` before or during analysis, and use `/iobrpy-result` after results have been generated. You only need to specify `/iobrpy` (or `/iobrpy-result`) explicitly once to activate that skill in a conversation; subsequent follow-up prompts in the same session can be written in plain natural language without repeating the slash command.
 
 Examples:
 
@@ -411,6 +418,46 @@ Each method writes a single table named `<method>_results.csv`:
 - `trust4_immdata.csv` — combined immune repertoire records generated from all discovered `*_report.tsv` files.
 - `trust4_immune_indices.csv` — sample-level immune repertoire indices generated during post-processing.
 - `.trust4.done` — `runall` completion flag for the entire `07-TCRBCR/` step.
+
+---
+
+## Developer Notes
+
+IOBRpy is organized into three main layers so the core bioinformatics workflows can be used independently or paired with AI coding agents:
+
+1. **Core bioinformatics package (`src/iobrpy/`)**:
+   - `main.py` defines the native `iobrpy` CLI entrypoint, dispatching modular analysis scripts under `workflow/` (FASTQ QC, Salmon/STAR processing, signature scoring, TME deconvolution, ligand–receptor scoring, clustering, TRUST4, HLA typing, and SUPPA), `bayesprism/`, and `SpecHLA/`.
+   - `RAG_MCP/iobrpy_required_params.json` stores the authoritative command and parameter specification used to validate CLI invocations and prevent unsupported flags.
+2. **Workflow skill, agent harness, and MCP server (`agent-harness/iobrpy_cli/iobrpy/`)**:
+   - Exposes `iobrpy-cli` (CLI helpers) and `iobrpy-cli-mcp` (local MCP server).
+   - Organized into modular Python helpers for directory scanning and content-based file recognition (`pipeline_map*.py`), workflow recommendations (`mcp_recommendation.py`, `mcp_next_steps.py`), pre-execution guardrails and confirmation prompts (`mcp_confirmation.py`), native execution (`mcp_execution.py`), and automated client registration (`agent_install.py`). See [`agent-harness/ARCHITECTURE.md`](./agent-harness/ARCHITECTURE.md) for the full module map.
+   - `agent_assets/` contains the plain-text Markdown skill (`/iobrpy`) and plugin manifests for Claude Code and Codex.
+3. **Result-review skill (`agent-harness/iobrpy_result/agent_assets/`)**:
+   - Packages `/iobrpy-result` as plain-text Markdown instructions (`SKILL.md`) plus domain reference guides (`references/`) covering provenance classification, study-design review, cross-method signal robustness, method-specific interpretation, and figure quality checks.
+
+### High-Interest Components for Adapting to Other Projects
+
+Developers wishing to adapt this agentic architecture to other bioinformatics pipelines or scientific CLIs may find the following components most reusable:
+
+- **Declarative CLI parameter registry (`src/iobrpy/RAG_MCP/iobrpy_required_params.json`)**: A lightweight pattern for constraining an AI agent to documented commands, flags, and parameter meanings.
+- **Content-based project scanner and MCP server (`agent-harness/iobrpy_cli/iobrpy/pipeline_map*.py`, `mcp_server.py`, `mcp_confirmation.py`)**: A reusable template for inspecting existing analysis directories by file schema/content (rather than filenames alone), ranking next steps, and adding pre-execution safety guardrails.
+- **Multi-client skill/MCP installer (`agent-harness/iobrpy_cli/iobrpy/agent_install.py`)**: Automates installing, updating, and diagnosing (`agent status`) skills, plugins, and MCP server entries across both Claude Code and Codex CLI.
+- **Paired Markdown skill templates (`agent-harness/*/agent_assets/`)**: Demonstrates how to separate workflow orchestration (`/iobrpy`) from statistical auditing, visualization, and cautious interpretation (`/iobrpy-result`) using editable plain-text Markdown files.
+
+### Getting Started with Local Customization
+
+```bash
+git clone https://github.com/IOBR/IOBRpy.git
+cd IOBRpy
+pip install -e .
+```
+
+- **Editing Python workflows or MCP helpers**: Changes take effect immediately in editable mode; restart Claude Code or Codex to reload `iobrpy-cli-mcp`.
+- **Editing Markdown skills or reference guides**: Update the files under `agent-harness/iobrpy_cli/iobrpy/agent_assets/` or `agent-harness/iobrpy_result/agent_assets/`, then refresh the client copies and restart your agent client:
+
+```bash
+iobrpy-cli agent install --client all --force
+```
 
 ---
 

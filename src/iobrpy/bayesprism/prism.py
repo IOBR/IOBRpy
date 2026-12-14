@@ -81,7 +81,7 @@ class Prism:
 
 
     def new(reference, input_type, cell_type_labels, cell_state_labels, \
-            key, mixture, outlier_cut=0.01, outlier_fraction=0.1, pseudo_min=1E-8):
+            key, mixture, outlier_cut=0.01, outlier_fraction=0.1, pseudo_min=1E-8, n_cores=1):
         
         if cell_state_labels is None:
             cell_state_labels = cell_type_labels
@@ -125,7 +125,7 @@ class Prism:
         if input_type == "count.matrix":
             # Keep genes expressed in at least one cell to mirror R BayesPrism's
             # count-matrix filtering behaviour.
-            expressed_mask = np.sum(reference > 0, axis=0) > 0
+            expressed_mask = process_input.expressed_cells(reference, n_cores) > 0
             if expressed_mask.sum() < reference.shape[1]:
                 print(f"Removing {reference.shape[1] - expressed_mask.sum()} genes not expressed in any cell")
             reference = reference.loc[:, expressed_mask]
@@ -149,14 +149,14 @@ class Prism:
 
         _, gene_index, _ = np.intersect1d(reference.columns, mixture.columns, return_indices = True)
         gene_index.sort()
-        gene_shared = [list(reference.columns)[i] for i in gene_index]
+        gene_shared = reference.columns.take(gene_index).tolist()
         if len(gene_shared) == 0:
             raise ValueError("Error: gene names of reference and mixture do not match!")
         if len(gene_shared) < 100:
             print("Warning: very few gene from reference and mixture match! Please double check your gene names.")
         
-        ref_cs = process_input.collapse(reference, cell_state_labels)
-        ref_ct = process_input.collapse(reference, cell_type_labels)
+        ref_cs = process_input.collapse(reference, cell_state_labels, n_cores)
+        ref_ct = process_input.collapse(reference, cell_type_labels, n_cores)
         
         print("Aligning reference and mixture...")
         ref_ct = ref_ct.loc[:, gene_shared]
@@ -177,12 +177,9 @@ class Prism:
             mixture
         )
 
-    def run(self, n_cores = 1, update_gibbs = True, gibbs_control = {}, opt_control = {}):
-        
-        if 'n.cores' not in gibbs_control:
-            gibbs_control['n.cores'] = n_cores
-        if 'n.cores' not in opt_control:
-            opt_control['n.cores'] = n_cores
+    def run(self, n_cores = 1, update_gibbs = True, gibbs_control = None, opt_control = None):
+        gibbs_control = {'n.cores': n_cores, **(gibbs_control or {})}
+        opt_control = {'n.cores': n_cores, **(opt_control or {})}
         
         assert isinstance(update_gibbs, bool)
         assert isinstance(n_cores, int)

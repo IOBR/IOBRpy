@@ -1,6 +1,6 @@
 # IOBRpy Result Interpretation Coverage
 
-This table is the complete coverage contract for `iobrpy-result`. It mirrors the 27 keys in
+This table is the complete coverage contract for `iobrpy-result`. It mirrors the 28 result-producing commands in
 `src/iobrpy/RAG_MCP/iobrpy_required_params.json`.
 
 | Function | Primary result or evidence | Interpretation guide |
@@ -32,6 +32,7 @@ This table is the complete coverage contract for `iobrpy-result`. It mirrors the
 | `hla_typing` | per-sample SpecHLA outputs and merged allele table | `interpretation-immune.md` |
 | `tme_profile` | signature, six-method TME, merged, and LR outputs | `interpretation-workflows.md` |
 | `bayesprism` | proportions, uncertainty, and inferred tumor expression | `interpretation-tme.md` |
+| `suppa` | event PSI and optional isoform PSI | `interpretation-preprocessing.md` |
 
 ## Explicit Exclusions
 

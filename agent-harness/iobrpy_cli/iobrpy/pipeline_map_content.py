@@ -11,6 +11,7 @@ import io
 import math
 import pickle
 import re
+import zlib
 from functools import lru_cache
 from importlib.resources import files
 from pathlib import Path
@@ -33,13 +34,11 @@ def _is_text_like_result(relpath: str) -> bool:
 
 def _read_text_preview(path: Path, *, max_chars: int = 64000) -> str:
     try:
-        if path.suffix.lower() == ".gz":
-            with gzip.open(path, "rt", encoding="utf-8", errors="ignore") as handle:
-                return handle.read(max_chars)
-        with path.open("r", encoding="utf-8", errors="ignore") as handle:
+        opener = gzip.open if path.suffix.lower() == ".gz" else open
+        with opener(path, "rt", encoding="utf-8", errors="ignore") as handle:
             preview = handle.read(max_chars)
             return "" if "\x00" in preview else preview
-    except OSError:
+    except (OSError, EOFError, zlib.error):
         return ""
 
 def _matches_marker_groups(text: str, marker_groups: Iterable[Iterable[str]]) -> bool:

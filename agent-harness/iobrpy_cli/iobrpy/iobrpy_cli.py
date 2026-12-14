@@ -21,6 +21,7 @@ from typing import Optional, List, Dict, Any, Sequence, Tuple
 
 import click
 
+from iobrpy_cli.iobrpy.workflow_inputs import _detect_input_summary, recommend_for_summary
 from iobrpy_cli.iobrpy.core import (
     Project,
     ProjectManager,
@@ -56,7 +57,6 @@ from iobrpy_cli.iobrpy.agent_install import (
 )
 from iobrpy_cli.iobrpy import __version__
 from iobrpy_cli.iobrpy.pipeline_map import (
-    analyze_pipeline_path,
     format_pipeline_map_report,
     map_pipeline_path,
 )
@@ -183,111 +183,6 @@ def _print_pipeline_map_result(payload: Dict[str, Any]) -> None:
     click.echo(format_pipeline_map_report(payload))
 
 
-def _normalize_suffixes(path: Path) -> List[str]:
-    return [suffix.lower() for suffix in path.suffixes]
-
-
-def _is_fastq_file(path: Path) -> bool:
-    suffixes = _normalize_suffixes(path)
-    if suffixes[-2:] in ([".fastq", ".gz"], [".fq", ".gz"]):
-        return True
-    if suffixes[-1:] in ([".fastq"], [".fq"]):
-        return True
-    return False
-
-
-def _is_bam_like(path: Path) -> bool:
-    return path.suffix.lower() in {".bam", ".cram"}
-
-
-def _looks_like_matrix_file(path: Path) -> bool:
-    return path.suffix.lower() in {".csv", ".tsv", ".txt", ".gz"}
-
-
-def _summarize_fastq_dir(path: Path) -> Dict[str, Any]:
-    fastq_files = sorted(p for p in path.iterdir() if p.is_file() and _is_fastq_file(p))
-    r1_files = [
-        p for p in fastq_files
-        if any(tag in p.name for tag in ("_R1", "_1.", "_1_", ".R1.", ".1.fastq", ".1.fq"))
-    ]
-    r2_files = [
-        p for p in fastq_files
-        if any(tag in p.name for tag in ("_R2", "_2.", "_2_", ".R2.", ".2.fastq", ".2.fq"))
-    ]
-    return {
-        "kind": "fastq_directory",
-        "fastq_count": len(fastq_files),
-        "r1_count": len(r1_files),
-        "r2_count": len(r2_files),
-        "paired": bool(r1_files and len(r1_files) == len(r2_files)),
-        "examples": [p.name for p in fastq_files[:5]],
-    }
-
-
-def _summarize_bam_dir(path: Path) -> Dict[str, Any]:
-    bam_files = sorted(p for p in path.iterdir() if p.is_file() and _is_bam_like(p))
-    return {
-        "kind": "bam_directory",
-        "bam_count": len(bam_files),
-        "examples": [p.name for p in bam_files[:5]],
-    }
-
-
-def _summarize_matrix_file(path: Path) -> Dict[str, Any]:
-    summary: Dict[str, Any] = {
-        "kind": "expression_matrix_file",
-        "path": str(path),
-        "size_bytes": path.stat().st_size,
-    }
-    try:
-        import pandas as pd
-
-        read_kwargs: Dict[str, Any] = {"nrows": 5}
-        lower_name = path.name.lower()
-        if lower_name.endswith(".csv"):
-            read_kwargs["sep"] = ","
-        elif lower_name.endswith((".tsv", ".txt", ".tsv.gz", ".txt.gz")):
-            read_kwargs["sep"] = "\t"
-        else:
-            read_kwargs["sep"] = None
-            read_kwargs["engine"] = "python"
-        preview = pd.read_csv(path, **read_kwargs)
-        summary["columns"] = list(preview.columns[:8])
-        summary["preview_rows"] = int(preview.shape[0])
-    except Exception as exc:
-        summary["preview_error"] = str(exc)
-    return summary
-
-
-def _detect_input_summary(path: Path) -> Dict[str, Any]:
-    if not path.exists():
-        return {"kind": "missing", "path": str(path)}
-
-    if path.is_dir():
-        fastq_summary = _summarize_fastq_dir(path)
-        if fastq_summary["fastq_count"] > 0:
-            return fastq_summary
-
-        bam_summary = _summarize_bam_dir(path)
-        if bam_summary["bam_count"] > 0:
-            return bam_summary
-
-        return {
-            "kind": "directory",
-            "entry_count": len(list(path.iterdir())),
-            "path": str(path),
-        }
-
-    if path.is_file() and _looks_like_matrix_file(path):
-        return _summarize_matrix_file(path)
-
-    return {
-        "kind": "file",
-        "path": str(path),
-        "size_bytes": path.stat().st_size if path.exists() else None,
-    }
-
-
 def _native_command_summary() -> List[Dict[str, Any]]:
     summaries: List[Dict[str, Any]] = []
     for tool in get_native_tools():
@@ -328,112 +223,10 @@ def _safe_command_metadata(command_name: str) -> Dict[str, Any]:
         return {"important_optional_parameters": [], "confirm_parameters": [], "required_parameter_names": []}
 
 
-def _recommend_for_summary(summary: Dict[str, Any], task: str) -> Dict[str, Any]:
-    task_text = (task or "").lower()
-    kind = summary.get("kind")
-
-    if kind == "fastq_directory":
-        meta = _safe_command_metadata("runall")
-        known = {"fastq"}
-        missing = [
-            name for name in meta.get("required_parameter_names", [])
-            if name not in known
-        ]
-        if "star" in task_text:
-            mode = "star"
-        elif "salmon" in task_text:
-            mode = "salmon"
-        else:
-            mode = None
-        if mode and "mode" in missing:
-            missing.remove("mode")
-        return {
-            "recommended_command": "runall",
-            "why": (
-                "Detected a FASTQ directory. According to RAG_MCP/iobrpy_required_params.json, "
-                "`runall` is the workflow entrypoint for this kind of input."
-            ),
-            "suggested_cli": "iobrpy runall --fastq <path> --outdir <outdir> --mode <salmon|star> --index <index> --threads <int> --batch_size <int> --project <name>",
-            "suggested_harness_cli": "iobrpy-cli runall --fastq <path> --outdir <outdir> --mode <salmon|star> --index <index> --threads <int> --batch_size <int> --project <name>",
-            "assumptions": [f"Detected {summary.get('fastq_count', 0)} FASTQ files"],
-            "missing_parameters": missing,
-            "confirm_parameters": meta.get("confirm_parameters", []),
-            "important_optional_parameters": meta.get("important_optional_parameters", []),
-            "confirmation_guidance": (
-                "Confirm the parameters listed in recommendation.confirm_parameters. The command surface "
-                "is intentionally constrained to RAG_MCP/iobrpy_required_params.json."
-            ),
-            "notes": [
-                "The FASTQ path itself is already known from the detected input.",
-            ],
-        }
-
-    if kind == "expression_matrix_file":
-        meta = _safe_command_metadata("tme_profile")
-        return {
-            "recommended_command": "tme_profile",
-            "why": (
-                "Detected an expression matrix file. According to RAG_MCP/iobrpy_required_params.json, "
-                "`tme_profile` is the matching workflow for an existing expression matrix."
-            ),
-            "suggested_cli": "iobrpy tme_profile --input <matrix> --output <outdir> --threads <int>",
-            "suggested_harness_cli": "iobrpy-cli tme_profile --input <matrix> --output <outdir> --threads <int>",
-            "assumptions": ["The matrix is genes x samples and TPM-like."],
-            "missing_parameters": [
-                name for name in meta.get("required_parameter_names", [])
-                if name not in {"input"}
-            ],
-            "confirm_parameters": meta.get("confirm_parameters", []),
-            "important_optional_parameters": meta.get("important_optional_parameters", []),
-            "confirmation_guidance": (
-                "Use the JSON-defined parameter set only. For tme_profile, the matrix path is already known from the detected input."
-            ),
-            "notes": [
-                "If the matrix is counts instead of TPM-like values, use count2tpm first.",
-            ],
-        }
-
-    if kind == "bam_directory":
-        meta = _safe_command_metadata("hla_typing")
-        return {
-            "recommended_command": "hla_typing",
-            "why": (
-                "Detected BAM/CRAM files. According to RAG_MCP/iobrpy_required_params.json, "
-                "`hla_typing` is the batch BAM-directory workflow for this input."
-            ),
-            "suggested_cli": "iobrpy hla_typing -b <path> -r <reference> -o <outdir>",
-            "suggested_harness_cli": "iobrpy-cli hla_typing -b <path> -r <reference> -o <outdir>",
-            "assumptions": [f"Detected {summary.get('bam_count', 0)} BAM/CRAM files"],
-            "missing_parameters": [
-                name for name in meta.get("required_parameter_names", [])
-                if name not in {"bam_dir"}
-            ],
-            "confirm_parameters": meta.get("confirm_parameters", []),
-            "important_optional_parameters": meta.get("important_optional_parameters", []),
-            "confirmation_guidance": (
-                "Use only the parameters declared in RAG_MCP/iobrpy_required_params.json for hla_typing."
-            ),
-            "notes": [
-                "If the user wants repertoire analysis instead, trust4 may be the right command.",
-            ],
-        }
-
-    return {
-        "recommended_command": None,
-        "why": "The input could not be classified confidently.",
-        "suggested_cli": "iobrpy-cli commands --json",
-        "suggested_harness_cli": "iobrpy-cli commands --json",
-        "assumptions": [],
-        "missing_parameters": [],
-        "confirm_parameters": [],
-        "important_optional_parameters": [],
-        "confirmation_guidance": (
-            "Classify the input more precisely before deciding which parameters need confirmation."
-        ),
-        "notes": [
-            "Inspect the path with iobrpy-cli info/ls or provide a task description.",
-        ],
-    }
+def _recommend_for_summary(
+    summary: Dict[str, Any], task: str, pipeline_map: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    return recommend_for_summary(summary, task, _safe_command_metadata, pipeline_map)
 
 
 def _console_script_names() -> List[str]:
@@ -1351,8 +1144,8 @@ def doctor(path: str, task: str, external: bool):
             }
 
     detected = _detect_input_summary(Path(path)) if path else None
-    pipeline_map = analyze_pipeline_path(Path(path)) if path else None
-    recommendation = _recommend_for_summary(detected, task) if detected else None
+    pipeline_map = map_pipeline_path(Path(path)) if path else None
+    recommendation = _recommend_for_summary(detected, task, pipeline_map) if detected else None
     agent_manifest = _find_agent_manifest()
     payload = {
         "success": True,
@@ -1404,8 +1197,8 @@ def recommend(path: str, task: str):
         raise click.exceptions.Exit(1)
 
     detected = _detect_input_summary(Path(path)) if path else {"kind": "unspecified", "path": None}
-    pipeline_map = analyze_pipeline_path(Path(path)) if path else None
-    recommendation = _recommend_for_summary(detected, task)
+    pipeline_map = map_pipeline_path(Path(path)) if path else None
+    recommendation = _recommend_for_summary(detected, task, pipeline_map)
     payload = {
         "success": True,
         "entrypoint": "iobrpy-cli",

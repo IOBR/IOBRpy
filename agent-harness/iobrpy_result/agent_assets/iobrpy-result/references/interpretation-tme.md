@@ -23,9 +23,9 @@ package, web service, or reference implementation.
   as a mean-expression signature score.
 - ssGSEA is rank-based relative enrichment. Standalone ssGSEA requires at least five
   matched genes, while PCA and `zscore` require at least two.
-- `integration` emits suffixed PCA, mean-expression `zscore`, and ssGSEA views when
-  available. If `gseapy` is unavailable or no signature survives filtering, the current
-  function can return only PCA and `zscore`; infer executed methods from actual suffixes.
+- `integration` uses the same built-in ssGSEA calculation as standalone scoring.
+  If no signature passes the ssGSEA filter, only PCA and `zscore` columns may
+  remain. Check the output suffixes to identify the available scores.
 - `TMEscore_CIR` and `TMEscore_plus` are A-minus-B contrasts, not independent signatures.
 - Signature-name collisions with different gene sets are renamed with a `__<group>` suffix.
 - Report signature collection, matched-gene counts, minimum-gene filtering, adjustment, and
